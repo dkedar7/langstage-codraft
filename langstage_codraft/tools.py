@@ -851,6 +851,31 @@ def _sugg_result(s: dict) -> str:
             f"Do not repeat it; move on.{more}")
 
 
+def _drops_sources(b: dict, content: dict, references: list[dict] | None) -> int:
+    """How many of block ``b``'s sources an edit to ``content``/``references`` removes: the
+    sources a new ``references`` list leaves out, or all of them when the edit empties a
+    block that carries sources. 0 when it keeps them all (gh #82)."""
+    from .refs import block_texts, clean_refs, identity
+
+    if not b.get("refs"):
+        return 0
+    if b["type"] in ("text", "callout", "row", "table") and not any(
+            t.strip() for t in block_texts({"type": b["type"], "content": content})):
+        return len(b["refs"])
+    if references is None:
+        return 0
+    kept = {identity(r) for r in clean_refs(references)}
+    return sum(1 for r in b["refs"] if identity(r) not in kept)
+
+
+def _sources_waiting(sg: dict, block_id: str, dropped: int) -> str:
+    return (f"Suggestion {sg['id']} (edit) is WAITING for the author: it removes {dropped} source(s) from "
+            f"{block_id}, and removing sources always needs the author's approval, in every approval mode. "
+            "The block keeps its current text and sources until then. If you meant to keep a source, send "
+            "references with every source the block should keep. Do not repeat it; tell the author it is "
+            "waiting for them.")
+
+
 @tool
 def propose_edit(
     block_id: str, content: str, config: RunnableConfig, note: str = "",
@@ -874,6 +899,9 @@ def propose_edit(
     [@smith2020]; [@a; @b] for two): it prints as its number in the list, [3]. `note`: one line saying why, shown to the
     author. `comment_id`: the comment this addresses. heading_level (1-3) changes a
     heading's level; do not type section numbers the document doesn't already use.
+    An edit that removes any of the block's sources (a `references` list that leaves one
+    out, or emptying a block that cites something) always waits for the author's
+    approval, even when your other edits apply immediately.
     `block_id` may be one of your own pending inserts (sug_…): that revises the pending
     block in place. Sending content identical to what the block has, or to an edit already
     pending, records nothing. Write one paragraph per text block: a long draft of several
@@ -903,6 +931,8 @@ def propose_edit(
         payload: dict[str, Any] = {"content": c}
         if references is not None:
             payload["refs"] = references
+        # Removing sources waits for the author in every mode, as propose_delete does (gh #82).
+        dropped = _drops_sources(b, c, references)
         # A long multi-paragraph draft into a block that holds one paragraph (a template's
         # placeholder, a stub) becomes one block per paragraph, so the author can approve,
         # comment on and version each. A block the author already keeps as several
@@ -910,7 +940,7 @@ def propose_edit(
         parts = None if keep_together else _should_split(b["type"], c, b["layout"])
         if parts and len(split_paragraphs(b["content"].get("markdown") or "")) <= 1:
             first = _propose(store, doc_id, "edit", {**payload, "content": {**c, "markdown": parts[0]}},
-                                  block_id=block_id, comment_id=comment_id, note=note)
+                                  block_id=block_id, comment_id=comment_id, note=note, hold=bool(dropped))
             ids, after = [], block_id
             for part in parts[1:]:
                 sg = _propose(store, doc_id, "insert", {"type": "text", "content": {"markdown": part}, "after": after,
@@ -918,11 +948,16 @@ def propose_edit(
                                    comment_id=comment_id, note=note or "Next paragraph")
                 after = (sg["payload"].get("result") or {}).get("block_id") or sg["id"]
                 ids.append(after)
-            return (_sugg_result(first) + f" Your draft had {len(parts)} paragraphs, so it was split into one block "
+            head = (_sources_waiting(first, block_id, dropped) if dropped and first["status"] == "pending"
+                    else _sugg_result(first))
+            return (head + f" Your draft had {len(parts)} paragraphs, so it was split into one block "
                     f"per paragraph: {block_id} holds the first and the rest follow it in order as "
                     f"{', '.join(ids)}. The author approves and comments on each separately. (keep_together=True "
                     "keeps a draft in one block; use it only when the paragraphs must not be separated.)")
-        sg = _propose(store, doc_id, "edit", payload, block_id=block_id, comment_id=comment_id, note=note)
+        sg = _propose(store, doc_id, "edit", payload, block_id=block_id, comment_id=comment_id, note=note,
+                      hold=bool(dropped))
+        if dropped and sg["status"] == "pending":
+            return _sources_waiting(sg, block_id, dropped)
         res = _sugg_result(sg) + _chart_note(b["type"], c)
         if b["type"] in ("text", "callout"):
             # From what the store kept, so a value it repaired (a list of paragraphs) counts too.

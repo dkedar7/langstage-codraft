@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.8 — 2026-11-29
+
+**An edit that removes sources waits for the author, as a delete does (#82).** Deleting the
+reference list or a block that cites a source already waited in every approval mode, but
+`propose_edit` could reach the same end with no approval: in `auto`, `references=[]` removed
+every source on a block at once, and `content=""` emptied it, while a `propose_delete` of the
+same block was still waiting. Now an agent edit waits for the author in every mode when its
+`references` list leaves out any of the block's current sources, or when it empties a text,
+callout, row or table block that carries sources. The tool result says it is WAITING and why.
+Edits that keep or add sources still apply directly in `auto`. This covers the built-in agent
+and every MCP client, which share the tool.
+
 ## 0.12.7 — 2026-11-28
 
 **An export is named after its title in any language (#79).** The file name came from the title

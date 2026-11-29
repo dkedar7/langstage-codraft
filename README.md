@@ -213,8 +213,8 @@ figure is stored. One figure can be drawn five times in a turn; after that the a
 simplify it or to say what is wrong.
 
 **What the agent won't do to make a page fit.** It doesn't delete or shorten content, its own or
-yours, to reach a page count. Deleting the reference list, or a block that cites a source, waits
-for your approval in every approval mode, including `auto`. Word counts are in `get_document`,
+yours, to reach a page count. Deleting the reference list or a block that cites a source, and an
+edit that removes a block's sources, wait for your approval in every approval mode, including `auto`. Word counts are in `get_document`,
 `read_blocks` and every `propose_edit` result, so "tighten by a third" is checked against a
 number. A long draft of several paragraphs becomes one block per paragraph, so you approve and
 comment on each (`keep_together` keeps a draft whole).

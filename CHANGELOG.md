@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.9 — 2026-12-02
+
+**The keyless demo co-author no longer proposes `read_blocks` labels as text (#85).** With
+one of its suggestions still pending on a block, "Address all comments" again proposed
+`ACCEPTED (what the author's document has now, N words):` as the block's content. The demo
+now revises the author's text, so a repeat pass leaves its earlier suggestion waiting and
+says so. It also replies to a comment only once its `propose_edit` result is known, and
+counts only recorded suggestions, so it no longer says "Proposed a revision" for an edit
+that recorded nothing. Only `--demo` is affected; real agents never used this script.
+
 ## 0.12.8 — 2026-11-29
 
 **An edit that removes sources waits for the author, as a delete does (#82).** Deleting the

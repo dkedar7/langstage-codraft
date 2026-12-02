@@ -554,6 +554,73 @@ def _demo_revise(block_text: str, comment: str) -> str:
 # An open comment on a block in list_comments output; authors are names, so may contain spaces.
 _OPEN_COMMENT = r"\[(cmt_\w+)\] \(open\) block \[(blk_\w+)\].*? — [^:\n]+: (.*)"
 
+# read_blocks shows a block with a pending agent edit in two labelled parts (what the
+# author has, then the pending edit). The demo revises what the author has (gh #85).
+_ACCEPTED_PART = re.compile(
+    r"ACCEPTED \(what the author's document has now[^\n]*\n(.*?)\nYOUR PENDING EDIT [^\n]*\n", re.DOTALL)
+
+
+def _demo_block_bodies(read_blocks_output: str) -> dict:
+    """``{block_id: (type, text)}`` from ``read_blocks`` output, labels and refs dropped."""
+    bodies: dict[str, tuple[str, str]] = {}
+    for chunk in re.split(r"\n\n(?=\[blk_)", read_blocks_output):
+        m = re.match(r"\[(blk_\w+)\] (\w[\w-]*) [^\n]*\n(.*)", chunk, re.DOTALL)
+        if m:
+            rest = m.group(3)
+            accepted = _ACCEPTED_PART.match(rest)
+            if accepted:
+                rest = accepted.group(1)
+            bodies[m.group(1)] = (m.group(2), re.sub(r"\n  ref: .*", "", rest).strip())
+    return bodies
+
+
+def _demo_revisions(tool_msgs: list, read_msg: Any) -> list:
+    """``(comment_id, block_id, comment, new_text or None)`` for each open comment;
+    ``None`` when the demo can't revise that block's type."""
+    lc = next((m for m in tool_msgs if m.name == "list_comments"), None)
+    found = re.findall(_OPEN_COMMENT, lc.content if lc else "")
+    bodies = _demo_block_bodies(read_msg.content if read_msg is not None else "")
+    out = []
+    for cid, bid, body in found:
+        btype, current = bodies.get(bid, ("text", ""))
+        if btype not in ("text", "callout", "heading"):
+            out.append((cid, bid, body, None))
+        else:
+            new = current.lstrip("# ").title() if btype == "heading" else _demo_revise(current, body)
+            out.append((cid, bid, body, new))
+    return out
+
+
+def _demo_recorded(result: Any) -> bool:
+    """Whether a propose_edit result recorded a suggestion."""
+    return not str(result).startswith(("No change", "Already proposed", "ERROR"))
+
+
+def _demo_replies(messages: list, tool_msgs: list, read_msg: Any) -> list:
+    """reply_to_comment calls saying what happened to each comment, sent once the
+    propose_edit results are in (gh #85)."""
+    asked = {tc["id"]: tc["args"] for m in messages for tc in (getattr(m, "tool_calls", None) or [])}
+    outcome = {}
+    for m in tool_msgs:
+        if m.name == "propose_edit":
+            cid = (asked.get(getattr(m, "tool_call_id", None)) or {}).get("comment_id")
+            if cid:
+                outcome[cid] = str(m.content)
+    calls = []
+    for cid, _bid, _body, new in _demo_revisions(tool_msgs, read_msg):
+        if new is None:
+            msg = "The demo agent can only revise text; this block isn't text, so there's no tool for it."
+        elif cid not in outcome or outcome[cid].startswith("Already proposed"):
+            continue  # the earlier suggestion, and the reply that went with it, still stand
+        elif _demo_recorded(outcome[cid]):
+            msg = "Proposed a revision; accept or reject it on the block."
+        elif outcome[cid].startswith("No change"):
+            msg = "The demo agent found nothing to change here."
+        else:
+            msg = "The demo agent couldn't propose a change here: " + outcome[cid][:160]
+        calls.append(_call("reply_to_comment", {"comment_id": cid, "message": msg}))
+    return calls
+
 
 def demo_turn(messages: list) -> dict:
     """The scripted co-author: returns {"content": str, "tool_calls": [...]}.
@@ -592,32 +659,35 @@ def demo_turn(messages: list) -> dict:
         return {"content": "", "tool_calls": [_call("read_blocks", {"block_ids": [b for _, b, _ in found]})]}
 
     if last.name == "read_blocks" and "propose_edit" not in done:
-        lc = next((m for m in tool_msgs if m.name == "list_comments"), None)
-        found = re.findall(_OPEN_COMMENT, lc.content if lc else "")
-        bodies: dict[str, str] = {}
-        for chunk in re.split(r"\n\n(?=\[blk_)", last.content):
-            m = re.match(r"\[(blk_\w+)\] (\w[\w-]*) [^\n]*\n(.*)", chunk, re.DOTALL)
-            if m:
-                bodies[m.group(1)] = (m.group(2), re.sub(r"\n  ref: .*", "", m.group(3)).strip())
-        calls = []
-        for cid, bid, body in found:
-            btype, current = bodies.get(bid, ("text", ""))
-            if btype not in ("text", "callout", "heading"):
-                calls.append(_call("reply_to_comment", {
-                    "comment_id": cid,
-                    "message": f"The demo agent can only revise text; this is a {btype} block, so there's no tool for it."}))
-                continue
-            new = current.lstrip("# ").title() if btype == "heading" else _demo_revise(current, body)
-            calls.append(_call("propose_edit", {"block_id": bid, "content": new, "comment_id": cid,
-                                                "note": f"Addresses: {body.strip()[:80]}"}))
-            calls.append(_call("reply_to_comment", {"comment_id": cid,
-                                                    "message": "Proposed a revision; accept or reject it on the block."}))
-        return {"content": "", "tool_calls": calls}
+        proposals = [_call("propose_edit", {"block_id": bid, "content": new, "comment_id": cid,
+                                            "note": f"Addresses: {body.strip()[:80]}"})
+                     for cid, bid, body, new in _demo_revisions(tool_msgs, last) if new is not None]
+        if proposals:
+            # The replies wait for the results: a proposal can record nothing (gh #85).
+            return {"content": "", "tool_calls": proposals}
+        return {"content": "", "tool_calls": _demo_replies(messages, tool_msgs, last)}
+
+    if last.name == "propose_edit":
+        reads = [m for m in tool_msgs if m.name == "read_blocks"]
+        replies = _demo_replies(messages, tool_msgs, reads[-1] if reads else None)
+        if replies:
+            return {"content": "", "tool_calls": replies}
 
     if last.name in ("propose_edit", "reply_to_comment"):
-        n = sum(1 for m in tool_msgs if m.name == "propose_edit")
-        return {"content": f"Done. I proposed {n} edit(s), handling the comments from top to bottom. "
-                           "Each one is waiting on its block for you to accept or reject.", "tool_calls": []}
+        results = [str(m.content) for m in tool_msgs if m.name == "propose_edit"]
+        n = sum(1 for r in results if _demo_recorded(r))
+        waiting = sum(1 for r in results if r.startswith("Already proposed"))
+        if n:
+            msg = (f"Done. I proposed {n} edit(s), handling the comments from top to bottom. "
+                   "Each one is waiting on its block for you to accept or reject.")
+            if waiting:
+                msg += f" {waiting} earlier suggestion(s) are still waiting on their blocks too."
+        elif waiting:
+            msg = ("Nothing new to propose: my earlier suggestion(s) for these comments are still waiting "
+                   "on their blocks for you to accept or reject.")
+        else:
+            msg = "I didn't propose any edits: there was nothing the demo agent could change for these comments."
+        return {"content": msg, "tool_calls": []}
     if last.name == "propose_insert":
         return {"content": "I drafted a paragraph as a suggestion at the end of the document. Accept it to keep it.",
                 "tool_calls": []}

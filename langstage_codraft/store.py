@@ -27,11 +27,14 @@ from .design_history import (
     AGENT_FOLD_S,
     AUTHOR_FOLD_S,
     NON_DESIGN,
+    TITLE,
     changed_paths,
     design_of,
     get_path,
+    look_of,
     set_path,
     summarize,
+    with_titles,
 )
 from .design_history import CAP as DESIGN_CAP
 from .pages import PAGE_SIZES_MM
@@ -814,10 +817,12 @@ class Store:
         the same group, e.g. one agent turn, are one step)."""
         with self._lock:
             doc = self.get_document(doc_id)
+            look = look_of(doc)
+            after = dict(look)
             if title is not None:
                 self._db.execute("UPDATE documents SET title = ? WHERE id = ?", (title, doc_id))
+                after[TITLE] = title
             if settings:
-                look = design_of(doc["settings"])
                 if "style" in settings and settings["style"] is None:  # reset to the theme
                     settings = {**settings, "style": {}}
                     doc["settings"]["style"] = {}
@@ -830,8 +835,9 @@ class Store:
                 self._db.execute(
                     "UPDATE documents SET settings = ? WHERE id = ?", (json.dumps(merged), doc_id)
                 )
-                if design_of(merged) != look:
-                    self._log_design(doc_id, by=by, group=group, settings_before=look)
+                after = {**design_of(merged), TITLE: after[TITLE]}
+            if after != look:
+                self._log_design(doc_id, by=by, group=group, settings_before=look)
             self._bump(doc_id)
             self._db.commit()
             return self.get_document(doc_id)
@@ -1201,9 +1207,9 @@ class Store:
         changing nothing (a value dragged away and back) are left out."""
         with self._lock:
             doc = self.get_document(doc_id)
-            entries = self._design_entries(doc_id)
+            look = look_of(doc)
+            entries = with_titles(self._design_entries(doc_id), look[TITLE])
             blocks, deleted = self._look_rows(doc_id)
-            look = design_of(doc["settings"])
             kinds = {e["id"]: e["kind"] for e in entries}
             after_look: dict = look
             after_lay: dict[str, Any] = {bid: b["layout"] for bid, b in blocks.items()}
@@ -1246,12 +1252,12 @@ class Store:
         "areas_restored", "kept", "skipped", "notes"}``."""
         with self._lock:
             doc = self.get_document(doc_id)
-            entries = self._design_entries(doc_id)
+            look = look_of(doc)
+            entries = with_titles(self._design_entries(doc_id), look[TITLE])
             idx = next((i for i, e in enumerate(entries) if e["id"] == step_id), None)
             if idx is None:
                 raise NotFound(f"no design step {step_id} in this document (see its design history)")
             blocks, deleted = self._look_rows(doc_id)
-            look = design_of(doc["settings"])
             plan = self._design_plan(entries, idx, only, look, blocks, deleted)
             notes: list[str] = []
             new_look = plan["look"]
@@ -1268,7 +1274,10 @@ class Store:
             brought: list[str] = []
             self._design_mute += 1
             try:
-                if settings_changed:
+                new_title = new_look.pop(TITLE, None) or look[TITLE]
+                if new_title != look[TITLE]:
+                    self._db.execute("UPDATE documents SET title = ? WHERE id = ?", (new_title, doc_id))
+                if new_look != design_of(doc["settings"]):
                     merged = {**{k: v for k, v in doc["settings"].items() if k in NON_DESIGN}, **new_look}
                     merged["columns"] = int(merged.get("columns", 1))
                     self._check_settings(merged, changed=set())

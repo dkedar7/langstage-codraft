@@ -110,8 +110,7 @@ file with pictures, select its image files along with it). Over HTTP it is
 | Paragraphs, lists, block quotes, code | Text blocks, one per paragraph (`--split section` keeps the prose between two headings together) |
 | Tables | Table blocks (cells as plain text) |
 | A picture on its own | An image block. Embedded pictures and local files are stored with the document; a remote picture stays a link |
-| `---` / `***`, `
-ewpage`, Word page breaks | Divider and page-break blocks |
+| `---` / `***`, `\newpage` / `\pagebreak` / `\clearpage`, Word page breaks | Divider and page-break blocks |
 | GitHub alerts (`> [!NOTE]`) | Callouts |
 | Footnotes | References on the block that cites them, listed in a References block |
 | Reference-style links | Ordinary links |

@@ -29,6 +29,8 @@ export function PrintView({ docId }: { docId: string }) {
     // ?preview=pending: the document with its pending suggestions applied (the agent's view).
     const preview = new URLSearchParams(window.location.search).get("preview") === "pending";
     Promise.all([api.getDoc(docId, preview), api.config()]).then(([d, c]) => {
+      // A PDF's /Title is the print page's title: the document's, not the app's (gh #89).
+      document.title = d.title || "Untitled";
       setDoc(d);
       setCfg(c);
     }).catch((e) => setErr(String(e.message || e)));

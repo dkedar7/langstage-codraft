@@ -55,6 +55,37 @@ def design_of(settings: dict | None) -> dict:
     return {k: deepcopy(v) for k, v in (settings or {}).items() if k not in NON_DESIGN}
 
 
+# The document's title is logged with its look (gh #88): it is printed (headers, footers,
+# export names) and the agent may change it without approval, so it must be cheap to undo.
+# It is kept under this key in a step's ``settings_before``; it is not a setting.
+TITLE = "title"
+
+
+def look_of(doc: dict) -> dict:
+    """A document's look as the design history records it: its design settings and title."""
+    return {**design_of(doc.get("settings")), TITLE: doc.get("title", "")}
+
+
+def with_titles(entries: list[dict], current: str) -> list[dict]:
+    """Steps logged before the title was recorded (before gh #88) have no title in their
+    ``settings_before``: give them the title that followed them, so they never read as a
+    rename and undoing them leaves the title alone. ``entries`` oldest first, changed in place."""
+    title = current
+    for e in reversed(entries):
+        before = e.get("settings_before")
+        if before is None:
+            continue
+        if TITLE not in before:
+            before[TITLE] = title
+        title = before[TITLE]
+    return entries
+
+
+def _quote(v: Any) -> str:
+    text = str(v) if v is not _MISSING and v is not None else ""
+    return repr(text if len(text) <= 40 else text[:39] + "…")
+
+
 def _show(key: str, v: Any) -> str:
     if v is _MISSING or v is None:
         return "theme's" if key in _STYLE else "none"
@@ -123,6 +154,8 @@ def summarize(before: dict | None, after: dict | None, *, layouts: int = 0, area
                 text = (f"{label} reset" if vb is _MISSING or vb is None
                         else f"{label} {_show(key, va)} → {_show(key, vb)}" if va is not _MISSING and va is not None
                         else f"{label} {_show(key, vb)}")
+            elif key == TITLE and len(path) == 1:
+                text = f"renamed {_quote(va)} → {_quote(vb)}"
             elif key == "columns":
                 text = f"{_show(key, va)} → {_show(key, vb)} columns"
             elif key in _VALUED and len(path) == 1:

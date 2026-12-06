@@ -1273,10 +1273,12 @@ def set_document_style(
     back pages; default no), unnumbered_pages ("7" or "3, 7": positions whose page-number
     footer is hidden and that don't use up a number),
     mode (paged or pageless), uniform margin in mm, the inter-block gap, the column gap,
-    or the title."""
+    or the title. A new title is printed wherever {title} is (headers, footers, exports):
+    the author is told and can undo it like any restyle, so rename only when asked."""
     try:
         store = get_store()
         doc_id = _doc_id(config)
+        old_title = store.get_document(doc_id)["title"] if title is not None else None
         s: dict[str, Any] = {}
         if theme:
             from .themes import theme_names
@@ -1319,7 +1321,10 @@ def set_document_style(
         doc = store.update_document(doc_id, title=title, settings=s or None, by=_AGENT, group=_design_group(doc_id))
         st = doc["settings"]
         return (f"Style updated: {st['mode']}, {st['page_size']} {st['orientation']}, "
-                f"{st['columns']} col, theme {st['theme']}." + _cut_note(store, doc_id))
+                f"{st['columns']} col, theme {st['theme']}."
+                + (f" Renamed {old_title!r} to {doc['title']!r} (logged in the design history; the author can undo it)."
+                   if old_title is not None and old_title != doc["title"] else "")
+                + _cut_note(store, doc_id))
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
 

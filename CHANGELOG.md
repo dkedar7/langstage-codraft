@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.10 — 2026-12-05
+
+**An agent's rename of the document can be undone, and the author is told (#88).** The
+agent's `set_document_style(title=...)` renamed the document at once and kept no record
+of the old title, although the title is printed in headers, footers and export names.
+The title is now logged with the look: a rename is a design-history step that keeps the
+old title, so the "changed the look" notice after the turn names it (`renamed 'A' → 'B'`)
+and its **Undo**, **Design → History** and `restore_design` put it back. The author's own
+renames are steps too, so undoing an agent's restyle never overwrites them. Steps logged
+by earlier versions leave the title alone.
+
+**An exported PDF's title is the document's (#89).** Its `/Title` metadata was always
+"Codraft", in white-labelled deployments too; HTML, DOCX and PPTX already used the
+document's title. The README's import table also lists `\newpage`, `\pagebreak` and
+`\clearpage` again, on one row (#87).
+
 ## 0.12.9 — 2026-12-02
 
 **The keyless demo co-author no longer proposes `read_blocks` labels as text (#85).** With

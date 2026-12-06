@@ -83,11 +83,14 @@ def test_a_change_to_the_look_is_a_step_with_who_and_what(store, clock):
     assert step["id"].startswith("dsn_")
 
 
-def test_only_the_look_is_history_not_the_brief_the_approval_mode_or_the_title(store, clock):
+def test_only_the_look_is_history_not_the_brief_or_the_approval_mode(store, clock):
     d, _ = _doc(store)
-    store.update_document(d["id"], title="Renamed", settings={"approval": "auto", "min_pages": 3,
-                                                               "brief": {"audience": "the board"}})
+    store.update_document(d["id"], settings={"approval": "auto", "min_pages": 3,
+                                             "brief": {"audience": "the board"}})
     assert store.design_history(d["id"]) == []
+    # The title is printed, so it is logged with the look since gh #88.
+    store.update_document(d["id"], title="Renamed")
+    assert [s["summary"] for s in store.design_history(d["id"])] == ["renamed 'Look' → 'Renamed'"]
     assert set(dh.NON_DESIGN) == {"approval", "brief", "min_pages"}
     assert "approval" not in design_of(store.get_document(d["id"])["settings"])
 

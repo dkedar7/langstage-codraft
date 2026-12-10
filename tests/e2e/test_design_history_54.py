@@ -122,6 +122,10 @@ def test_the_design_tab_lists_the_steps_and_undoes_the_agents_restyle(page, serv
     # the agent restyles in one turn
     _restyle(did, ids)
     page.wait_for_function("document.querySelectorAll('[data-testid=design-step]').length === 2")
+    # the step grows as the turn goes on (the style change, then the block layouts), so
+    # wait for the finished step rather than the first poll that shows it (gh #92)
+    page.wait_for_function(
+        "(document.querySelector('[data-testid=design-step]')?.innerText || '').includes('3 block layouts')")
     top = page.locator("[data-testid=design-step]").first
     assert top.get_attribute("data-kind") == "agent" and "3 block layouts" in top.inner_text()
     assert c.get(f"/api/docs/{did}").json()["settings"]["columns"] == 2

@@ -207,10 +207,6 @@ def _box_px(layout: dict | None) -> float | None:
     return (pin.get("h") if pin.get("anchor") == "page" else pin.get("height")) or lay.get("height") or None
 
 
-def _has_boxed_text(store: Any, doc_id: str) -> bool:
-    return any(b["type"] in _CLIP_TYPES and _box_px(b["layout"]) for b in store.list_blocks(doc_id))
-
-
 def cut_off_blocks(doc_id: str) -> dict[str, dict] | None:
     """Blocks whose content the print view cuts off (taller than their fixed height, their
     pin's box or the page), by block id, as the export would print them. None when no
@@ -233,17 +229,44 @@ def _cut_line(c: dict) -> str:
 
 
 def _cut_note(store: Any, doc_id: str) -> str:
-    """After a document-wide style change: which fixed-height blocks the change leaves cut
-    off, so the agent fixes them in the same turn. "" when none (or nothing has a fixed box)."""
-    if not _has_boxed_text(store, doc_id):
-        return ""
+    """After a document-wide style change: which blocks the change leaves cut off, so the
+    agent fixes them in the same turn. "" when none, or when no renderer can say.
+
+    Covers blocks with a fixed box AND ordinary flowing blocks the page itself cuts off: a
+    business-card page size, margins that leave a sliver, a huge font (gh #92). It used to
+    run only when some block had a fixed box, so a page cut-off went unreported."""
     cut = cut_off_blocks(doc_id)
     if not cut:
         return ""
-    return (" OVERFLOW: " + "; ".join(_cut_line(c) for c in list(cut.values())[:6])
-            + ". Content that is cut off does not print: give those blocks room "
-            "(set_block_layout auto_height=True or a larger box) or undo this change. Never leave the "
-            "author's content cut off.")
+    items = list(cut.values())
+    boxed = {b["id"] for b in store.list_blocks(doc_id) if _box_px(b["layout"])}
+    by_page = [c for c in items if c.get("block_id") not in boxed]
+    more = f" (and {len(items) - 6} more)" if len(items) > 6 else ""
+    fixes = []
+    if len(by_page) < len(items):
+        fixes.append("give a boxed block room (set_block_layout auto_height=True or a larger box)")
+    if by_page:
+        fixes.append("make room on the page (a larger page, smaller margins or a smaller font)")
+    return (f" OVERFLOW: {len(items)} block(s) cut off: " + "; ".join(_cut_line(c) for c in items[:6]) + more
+            + ". Content that is cut off does not print: " + ", or ".join(fixes)
+            + ", or undo this change (restore_design). Never leave the author's content cut off.")
+
+
+def _page_room_check(settings: dict) -> None:
+    """Refuse page settings that leave no content area (gh #92): margins as wide or tall
+    as the page (``page_size="a5", margin_mm=75``) cut off every block."""
+    if settings.get("mode") == "pageless":
+        return
+    w, h = content_box(settings)
+    if w < 10 * MM or h < 10 * MM:
+        pw, ph = page_px(settings)
+        m = settings.get("margins", {})
+        raise ValueError(
+            f"REFUSED, nothing changed: the page is {pw / MM:.0f} x {ph / MM:.0f} mm and the margins "
+            f"(top {m.get('top', 20):g}, right {m.get('right', 20):g}, bottom {m.get('bottom', 20):g}, "
+            f"left {m.get('left', 20):g} mm) leave a content area of {max(w, 0) / MM:.0f} x "
+            f"{max(h, 0) / MM:.0f} mm, so no block would print. Leave at least 10 mm each way: use "
+            "smaller margins or a larger page.")
 
 
 def _layout_cut_check(store: Any, doc_id: str, before: dict, after: dict) -> str | None:
@@ -1318,6 +1341,9 @@ def set_document_style(
             s["block_gap"] = float(block_gap_mm)
         if column_gap_mm is not None:
             s["column_gap"] = float(column_gap_mm)
+        if s:
+            cur = store.get_document(doc_id)["settings"]
+            _page_room_check({**cur, **s})
         doc = store.update_document(doc_id, title=title, settings=s or None, by=_AGENT, group=_design_group(doc_id))
         st = doc["settings"]
         return (f"Style updated: {st['mode']}, {st['page_size']} {st['orientation']}, "

@@ -155,12 +155,9 @@ def test_a_pending_insert_keeps_its_layout_in_the_suggestion(store, cfg_for, ren
 def test_a_document_wide_restyle_names_the_blocks_it_leaves_cut_off(store, cfg_for, renderer):
     d, b = _doc(store)
     r = renderer([b["id"]])
-    # nothing has a fixed box: nothing to render for
-    assert "OVERFLOW" not in set_typography.func(font_size_px=18, config=cfg_for(d["id"]))
-    assert r.calls == 0
     store.set_layout(b["id"], {"height": 300})
     out = set_typography.func(font_size_px=22, config=cfg_for(d["id"]))
-    assert f"OVERFLOW: {b['id']} (page 1: its content needs about 560 px, the box is 20 px)" in out
+    assert f"OVERFLOW: 1 block(s) cut off: {b['id']} (page 1: its content needs about 560 px, the box is 20 px)" in out
     assert "auto_height=True" in out
     assert "OVERFLOW" in set_document_style.func(columns=3, config=cfg_for(d["id"]))
     r.cut = []

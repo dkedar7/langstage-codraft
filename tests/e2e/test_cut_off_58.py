@@ -16,7 +16,7 @@ from conftest import api  # noqa: E402
 from langstage_codraft import export_document
 from langstage_codraft.standalone import CutOffWarning, ExportError, cut_off_of
 from langstage_codraft.store import Store
-from langstage_codraft.tools import set_block_layout, set_typography
+from langstage_codraft.tools import set_block_layout, set_document_style, set_typography
 
 LONG = " ".join(f"Sentence{i} is the author's own claim." for i in range(40))
 
@@ -65,7 +65,18 @@ def test_the_agent_cannot_shorten_what_the_document_prints_with_a_height(server)
     assert c.get(f"/api/docs/{did}").json()["blocks"][0]["layout"]["variant"] is None
     # and a document-wide one says which block it left cut off
     note = set_typography.func(font_size_px=22, config=_cfg(did))
-    assert f"OVERFLOW: {bid} (page 1: its content needs about" in note
+    assert f"OVERFLOW: 1 block(s) cut off: {bid} (page 1: its content needs about" in note
+
+
+def test_a_business_card_page_reports_the_flowing_blocks_it_cuts_off(server):
+    """gh #92: no block has a box; the page itself is too small for them."""
+    c = api(server)
+    did, bid = _doc(c, title="Card")
+    out = set_document_style.func(page_w_mm=89, page_h_mm=51, config=_cfg(did))
+    assert out.startswith("Style updated:") and "OVERFLOW:" in out and bid in out, out
+    assert "a larger page, smaller margins or a smaller font" in out
+    out = set_document_style.func(page_size="letter", config=_cfg(did))
+    assert "OVERFLOW" not in out, out
 
 
 def test_an_export_names_the_blocks_it_cuts_off_and_strict_refuses_it(server):

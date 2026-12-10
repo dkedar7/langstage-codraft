@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.11 — 2026-12-10
+
+**A style change that cuts off content tells the agent, even when no block has a fixed
+height (#92).** `set_document_style`, `set_typography` and `match_upload_style` checked for
+cut-off blocks only when some block had a fixed height or pin box. A business-card page
+size, margins that left a sliver or a very large font could cut off every ordinary block
+in the print view while the tool answered a plain "Style updated". The result now carries
+an `OVERFLOW:` note whenever the print view cuts a block off, with the fix that applies
+(make room on the page, or give a boxed block room) or `restore_design` to undo. Margins
+that leave less than 10 mm of content area either way are refused, and nothing changes.
+
 ## 0.12.10 — 2026-12-05
 
 **An agent's rename of the document can be undone, and the author is told (#88).** The

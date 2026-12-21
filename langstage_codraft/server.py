@@ -926,10 +926,14 @@ def create_app(cfg: CodraftConfig, graph: Any = None, info: dict | None = None,
             cut = info.get("cut_off") or []
             if cut and strict:
                 det = _cut_details(doc_id, cut)
-                return JSONResponse({"detail": cut_off_message(det), "cut_off": det}, status_code=409)
+                reserved = has_reserved_area(store.list_blocks(doc_id))
+                return JSONResponse({"detail": cut_off_message(det, reserved=reserved), "cut_off": det},
+                                    status_code=409)
             headers = {"Content-Disposition": filenames.content_disposition(doc["title"], tail)}
             if cut:
                 headers["X-Codraft-Cut-Off"] = ",".join(f"{c['block_id']}@{c['page']}" for c in cut[:40])
+                if has_reserved_area(store.list_blocks(doc_id)):
+                    headers["X-Codraft-Reserved-Area"] = "1"
             return Response(data, media_type=media_type, headers=headers)
 
         try:
@@ -1204,7 +1208,20 @@ def _human_author(name: object) -> str:
     return "user" if not n or n.lower() in ("agent", "template", "auto") else n
 
 
-def cut_off_message(cut: list[dict]) -> str:
+def has_reserved_area(blocks: list[dict]) -> bool:
+    """Whether a document keeps part of a page empty (a page-pinned spacer)."""
+    return any(b["type"] == "spacer" and ((b.get("layout") or {}).get("pin") or {}).get("anchor") == "page"
+               for b in blocks)
+
+
+def cut_off_hint(reserved: bool) -> str:
+    """What a person can do about cut-off blocks. A reserved area pushes flowing blocks
+    aside, so with one the area may be the cause, not the block's height (gh #97)."""
+    area = "shrink or remove a reserved area (Design), " if reserved else ""
+    return f"Give the block more height (or auto height) in the editor, {area}or shorten its content."
+
+
+def cut_off_message(cut: list[dict], *, reserved: bool = False) -> str:
     """One line for a person: which blocks an export cuts off, and why it matters."""
     def one(c: dict) -> str:
         need = (f", needs {c['natural_px']} px, has {c['box_px']} px"
@@ -1216,7 +1233,7 @@ def cut_off_message(cut: list[dict]) -> str:
     return (f"{n} block{'s are' if n != 1 else ' is'} cut off in this export, so part of "
             f"{'their' if n != 1 else 'its'} content does not print: " + "; ".join(one(c) for c in cut[:8])
             + (f"; and {n - 8} more" if n > 8 else "")
-            + ". Give the block more height (or auto height) in the editor, or shorten its content.")
+            + ". " + cut_off_hint(reserved))
 
 
 def _references(store: Store, doc_id: str) -> list[dict]:

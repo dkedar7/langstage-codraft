@@ -502,7 +502,10 @@ def export(doc_ids, fmts, output, data_dir, standalone, url, port, strict, as_js
                 _warn(f"{doc_id}: {len(cut)} block{'s are' if len(cut) != 1 else ' is'} cut off in {out.name}, so "
                       "part of the content does not print: "
                       + ", ".join(f"{c['block_id']} (page {c['page']})" for c in cut)
-                      + ". Give the block more height (or auto height), or shorten it; --strict makes this an error.")
+                      + ". Give the block more height (or auto height), "
+                      + ("shrink or remove a reserved area (Design), " if r.headers.get("X-Codraft-Reserved-Area")
+                         else "")
+                      + "or shorten it; --strict makes this an error.")
     finally:
         if sa is not None:
             sa.close()

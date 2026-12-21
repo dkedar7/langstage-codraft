@@ -228,13 +228,15 @@ def _cut_line(c: dict) -> str:
     return f"{c['block_id']} (page {c['page']}{need})"
 
 
-def _cut_note(store: Any, doc_id: str) -> str:
+def _cut_note(store: Any, doc_id: str, *, reserved: bool = False) -> str:
     """After a document-wide style change: which blocks the change leaves cut off, so the
     agent fixes them in the same turn. "" when none, or when no renderer can say.
 
     Covers blocks with a fixed box AND ordinary flowing blocks the page itself cuts off: a
     business-card page size, margins that leave a sliver, a huge font (gh #92). It used to
-    run only when some block had a fixed box, so a page cut-off went unreported."""
+    run only when some block had a fixed box, so a page cut-off went unreported.
+
+    ``reserved``: the change was a reserved area, so the fix is the area (gh #97)."""
     cut = cut_off_blocks(doc_id)
     if not cut:
         return ""
@@ -243,9 +245,12 @@ def _cut_note(store: Any, doc_id: str) -> str:
     by_page = [c for c in items if c.get("block_id") not in boxed]
     more = f" (and {len(items) - 6} more)" if len(items) > 6 else ""
     fixes = []
-    if len(by_page) < len(items):
+    if reserved:
+        fixes.append("shrink or move the reserved area (reserve_area again with a smaller rectangle), "
+                     "remove it (reserve_area remove=True)")
+    elif len(by_page) < len(items):
         fixes.append("give a boxed block room (set_block_layout auto_height=True or a larger box)")
-    if by_page:
+    if by_page and not reserved:
         fixes.append("make room on the page (a larger page, smaller margins or a smaller font)")
     return (f" OVERFLOW: {len(items)} block(s) cut off: " + "; ".join(_cut_line(c) for c in items[:6]) + more
             + ". Content that is cut off does not print: " + ", or ".join(fixes)
@@ -267,6 +272,30 @@ def _page_room_check(settings: dict) -> None:
             f"left {m.get('left', 20):g} mm) leave a content area of {max(w, 0) / MM:.0f} x "
             f"{max(h, 0) / MM:.0f} mm, so no block would print. Leave at least 10 mm each way: use "
             "smaller margins or a larger page.")
+
+
+def _area_room_check(settings: dict, x: float, y: float, w: float, h: float) -> None:
+    """Refuse a reserved area that leaves no content area on its page (gh #97): flowing
+    blocks avoid it, so a rectangle over the whole content box pushes every block onto a
+    page of its own and cuts each one off. At least 10 mm must stay free on one side."""
+    if settings.get("mode") == "pageless":
+        return
+    m = settings.get("margins", {})
+    left, top = m.get("left", 20) * MM, m.get("top", 20) * MM
+    cw, ch = content_box(settings)
+    free = {
+        "left": x - left,
+        "right": left + cw - (x + w),
+        "above": y - top,
+        "below": top + ch - (y + h),
+    }
+    if max(free.values()) >= 10 * MM:
+        return
+    raise ValueError(
+        f"REFUSED, nothing changed: the content area is {cw:.0f}x{ch:.0f}px at ({left:.0f},{top:.0f}), and a "
+        f"{w:.0f}x{h:.0f}px reserved area at ({x:.0f},{y:.0f}) covers nearly all of it, so the author's blocks "
+        "would have no room and would be cut off in every export. Reserve a smaller rectangle that leaves at "
+        "least 10 mm (38 px) free beside, above or below it.")
 
 
 def _layout_cut_check(store: Any, doc_id: str, before: dict, after: dict) -> str | None:
@@ -1525,8 +1554,10 @@ def reserve_area(config: RunnableConfig, page: int, x_px: int, y_px: int, w_px: 
     prints as blank space; editors see it hatched. repeat: 'all', 'odd', 'even' or page
     numbers. Styling, so it applies directly. Returns the spacer block id. A reserved area
     this rectangle overlaps on the same page is replaced, so calling again moves or resizes
-    it; remove=True only removes the reserved areas the rectangle overlaps. To put a block
-    at the bottom of a page, don't reserve room: set_block_layout(anchor="bottom")."""
+    it; remove=True only removes the reserved areas the rectangle overlaps. A rectangle
+    that leaves no content area is refused; one that cuts blocks off says so (OVERFLOW),
+    so fix it in the same turn. To put a block at the bottom of a page, don't reserve
+    room: set_block_layout(anchor="bottom")."""
     try:
         store = get_store()
         doc_id = _doc_id(config)
@@ -1534,6 +1565,8 @@ def reserve_area(config: RunnableConfig, page: int, x_px: int, y_px: int, w_px: 
         if repeat:
             r = repeat.strip().lower()
             rep = r if r in ("all", "odd", "even") else [int(v) for v in re.findall(r"\d+", r)]
+        if not remove:
+            _area_room_check(store.get_document(doc_id)["settings"], int(x_px), int(y_px), int(w_px), int(h_px))
         got = store.reserve_area(doc_id, {"page": int(page), "x": int(x_px), "y": int(y_px), "w": int(w_px),
                                           "h": int(h_px)}, repeat=rep, label=label, remove=remove,
                                  group=_design_group(doc_id))
@@ -1541,7 +1574,9 @@ def reserve_area(config: RunnableConfig, page: int, x_px: int, y_px: int, w_px: 
         if remove:
             return (f"Removed {len(got['replaced'])} reserved area(s): {', '.join(got['replaced'])}" if got["replaced"]
                     else "No reserved area overlaps that rectangle.")
-        return f"Reserved {w_px}x{h_px}px at ({x_px},{y_px}) on page {page}: {got['block']['id']}{was}"
+        # A reservation moves flowing text, so it can cut blocks off like a style change (gh #97).
+        return (f"Reserved {w_px}x{h_px}px at ({x_px},{y_px}) on page {page}: {got['block']['id']}{was}"
+                + _cut_note(store, doc_id, reserved=True))
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
 

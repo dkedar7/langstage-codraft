@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.12 — 2026-12-21
+
+**A reserved area that cuts off the author's text says so, or is refused (#97).**
+`reserve_area` is styling, so it applies at once, and it never checked the print view: a
+rectangle over the whole content box on every page pushed each block onto a page of its
+own and cut most of a long paragraph out of every export, while the tool answered a plain
+"Reserved ...". Its result now carries the same `OVERFLOW:` note as the other look-changing
+tools (#92), with the fixes that apply to an area (shrink, move or remove it, or
+`restore_design`). A rectangle that leaves less than 10 mm free beside, above or below it
+on the page is refused, and nothing changes. When a document with a reserved area exports
+with blocks cut off, the export's hint (CLI warning and `--strict` refusal) now names the
+reserved area as a possible cause, not only the block's height.
+
 ## 0.12.11 — 2026-12-10
 
 **A style change that cuts off content tells the agent, even when no block has a fixed

@@ -20,6 +20,9 @@ export interface EditorApi {
   ask: (message: string) => void;
   /** Run a mutation, then refresh the document; errors become a toast. */
   run: <T>(p: Promise<T>, okMsg?: string) => Promise<T | undefined>;
+  /** Like run, for saving what the author typed: resolves false when the save failed, so
+   *  the editor can stay open with the text (gh #101). */
+  save: <T>(p: Promise<T>) => Promise<boolean>;
   toast: (msg: string, kind?: "info" | "error", action?: { label: string; run: () => void }) => void;
   /** Blocks whose content is taller than the fixed height or pin box they were given (what
    *  doesn't fit doesn't print): the height the content needs and the box it has, in px. */

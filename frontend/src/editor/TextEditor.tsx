@@ -16,7 +16,8 @@ const Sub = Mark.create({ name: "subscript", excludes: "superscript",
 
 interface EditorProps {
   markdown: string;
-  onCommit: (md: string) => void;
+  /** Resolve false when the save failed: the editor stays open so Done can retry (gh #101). */
+  onCommit: (md: string) => void | Promise<boolean | void>;
   onCancel: () => void;
   placeholder?: string;
 }
@@ -36,7 +37,9 @@ function MarkdownEditor({ markdown, onCommit, onCancel }: EditorProps) {
   const commit = () => {
     if (done.current) return;
     done.current = true;
-    onCommit(v.trim() === markdown.trim() ? markdown : v);
+    Promise.resolve(onCommit(v.trim() === markdown.trim() ? markdown : v)).then((ok) => {
+      if (ok === false) done.current = false;
+    });
   };
   useEffect(() => {
     const el = ref.current;
@@ -85,7 +88,9 @@ function RichEditor({ markdown, onCommit, onCancel, placeholder = "Write…" }: 
   const commit = () => {
     if (committed.current || !editor) return;
     committed.current = true;
-    onCommit(htmlToMd(editor.getHTML()));
+    Promise.resolve(onCommit(htmlToMd(editor.getHTML()))).then((ok) => {
+      if (ok === false) committed.current = false;
+    });
   };
 
   useEffect(() => {

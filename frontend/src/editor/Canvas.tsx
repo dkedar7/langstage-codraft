@@ -480,10 +480,14 @@ function InlineEditor({ block, item, left, top }: { block: Block; item: Placed; 
           if (!block.content.markdown && block.n_versions <= 1) ed.run(api.deleteBlock(block.id));
         }}
         onCommit={async (md) => {
-          ed.setEditing(null);
+          // Close only once the text is saved: closing first dropped it when the save
+          // failed (gh #101). A failed save keeps the editor open, so Done retries.
           if (md !== (block.content.markdown || "")) {
-            await ed.run(api.patchBlock(block.id, { content: { markdown: md }, base, author: ed.me.name }));
+            const ok = await ed.save(api.patchBlock(block.id, { content: { markdown: md }, base, author: ed.me.name }));
+            if (!ok) return false;
           }
+          ed.setEditing(null);
+          return true;
         }} />
     </div>
   );
@@ -493,11 +497,16 @@ function HeadingInput({ block, base }: { block: Block; base: string }) {
   const ed = useEditorApi();
   const [v, setV] = useState(block.content.text || "");
   const L = block.content.level || 1;
+  const busy = useRef(false);
   const done = async (save: boolean) => {
-    ed.setEditing(null);
+    if (busy.current) return;
     if (save && v !== block.content.text) {
-      await ed.run(api.patchBlock(block.id, { content: { text: v }, base, author: ed.me.name }));
+      busy.current = true;
+      const ok = await ed.save(api.patchBlock(block.id, { content: { text: v }, base, author: ed.me.name }));
+      busy.current = false;
+      if (!ok) return; // keep the heading open with its text (gh #101)
     }
+    ed.setEditing(null);
   };
   return (
     <input autoFocus value={v} data-testid="heading-input" placeholder="Heading"

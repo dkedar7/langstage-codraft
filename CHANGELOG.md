@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.13 — 2026-12-24
+
+**Text you type into a block is never thrown away by a failed save (#101).** The editor
+closed before the save finished, so when the save failed (the server was down, the network
+dropped) the typed text was gone and no version was written. The editor now closes only
+once the save succeeds; a failed save keeps it open with your text and says "Not saved",
+and Done tries again. A failed reload of a document that is already open no longer
+replaces the page with "Could not open the document". Reloading or closing the tab while
+a block is open for editing asks first.
+
 ## 0.12.12 — 2026-12-21
 
 **A reserved area that cuts off the author's text says so, or is refused (#97).**

@@ -107,7 +107,9 @@ export function DocEditor({ docId, cfg, identity, onTitle, onChanged, pendingAsk
       setDoc(d);
       onTitle(d.title);
     } catch (e: any) {
-      setErr(String(e.message || e));
+      // A failed reload of a document that is already on screen (the server is down for
+      // a moment) keeps the page: the error used to replace it until a reload (gh #101).
+      if (revRef.current < 0) setErr(String(e.message || e));
     }
   }, [docId, onTitle]);
 
@@ -184,6 +186,29 @@ export function DocEditor({ docId, cfg, identity, onTitle, onChanged, pendingAsk
       return undefined;
     }
   }, [refresh, toast, onChanged]);
+
+  const save = useCallback(async <T,>(p: Promise<T>) => {
+    try {
+      const r = await p;
+      await refresh();
+      onChanged();
+      if (r && typeof r === "object" && (r as any).conflict) {
+        toast("Someone else changed this block while you were editing. Both versions are kept: see the block's History.");
+      }
+      return true;
+    } catch (e: any) {
+      toast(`Not saved: ${String(e.message || e)}. Your text is still in the editor; press Done to try again.`, "error");
+      return false;
+    }
+  }, [refresh, toast, onChanged]);
+
+  // An open editor holds text that isn't saved yet: ask before the tab closes or reloads.
+  useEffect(() => {
+    if (!editing) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editing]);
 
   // Deleting a block can be undone: from the toast right away, or later from Document, under
   // Recently deleted. The block comes back where it was, with its history.
@@ -287,10 +312,10 @@ export function DocEditor({ docId, cfg, identity, onTitle, onChanged, pendingAsk
 
   const apiValue: EditorApi | null = useMemo(() => (doc ? {
     doc, cfg, refresh, selected, select: (id) => { select(id); if (id && tab !== "chat" && tab !== "comments") setTab("block"); },
-    editing, setEditing, tab, setTab: (t) => { setPanelOpen(true); setTab(t); }, commentFilter, setCommentFilter, ask, run, toast,
+    editing, setEditing, tab, setTab: (t) => { setPanelOpen(true); setTab(t); }, commentFilter, setCommentFilter, ask, run, save, toast,
     removeBlock, restoreBlock, reloadConfig, cutOff, setCutOff, checkpointReview, setCheckpointReview,
     agentRunning: agentRunning || serverRunning, setAgentRunning, zoom, peers, me, exportDoc,
-  } : null), [doc, cfg, refresh, selected, editing, tab, commentFilter, ask, run, toast, removeBlock, restoreBlock, agentRunning, serverRunning, zoom, peers, me, reloadConfig, cutOff, setCutOff, checkpointReview, setCheckpointReview, exportDoc]);
+  } : null), [doc, cfg, refresh, selected, editing, tab, commentFilter, ask, run, save, toast, removeBlock, restoreBlock, agentRunning, serverRunning, zoom, peers, me, reloadConfig, cutOff, setCutOff, checkpointReview, setCheckpointReview, exportDoc]);
 
   if (err) return <div className="p-8 text-[var(--color-error)]">Could not open the document: {err}</div>;
   if (!doc || !apiValue) return <div className="p-8 text-[var(--color-text-muted)]">Loading…</div>;

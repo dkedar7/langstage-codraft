@@ -73,7 +73,8 @@ export function App() {
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onDocChanged = useCallback(() => {
     if (reloadTimer.current) clearTimeout(reloadTimer.current);
-    reloadTimer.current = setTimeout(() => { reloadDocs(); }, 400);
+    // Offline for a moment: keep the sidebar as it is (gh #101), no unhandled rejection.
+    reloadTimer.current = setTimeout(() => { reloadDocs().catch(() => {}); }, 400);
   }, [reloadDocs]);
 
   useEffect(() => {

@@ -36,6 +36,10 @@ export interface Split {
   end: number;
   /** y where the next fragment starts (>= end; skips the inter-paragraph margin) */
   next: number;
+  /** a break inside a unit (a code listing, a block quote) that would fit a column whole:
+   *  used only when the alternative is cutting the block off, so a unit that fits still
+   *  moves to the next column as one piece (gh #103) */
+  fallback?: boolean;
 }
 
 export interface MeasuredBlock {
@@ -198,15 +202,16 @@ function pinRect(b: MeasuredBlock, geo: Geometry): Rect {
   };
 }
 
-/** Largest split end e with offset < e <= offset + room, honoring the fragment rules. */
-function bestSplit(c: Cursor, room: number): Split | null {
+/** Largest split end e with offset < e <= offset + room, honoring the fragment rules.
+ *  ``fallback`` splits count only with ``allowFallback`` (an empty column, gh #103). */
+function bestSplit(c: Cursor, room: number, allowFallback = false): Split | null {
   const splits = c.b.splits || [];
   let best: Split | null = null;
   const head = headOf(c);
   for (const s of splits) {
     if (s.end <= c.offset + EPS) continue;
-    if (s.end - c.offset + head <= room + EPS) best = s;
-    else break;
+    if (s.end - c.offset + head > room + EPS) break;
+    if (!s.fallback || allowFallback) best = s;
   }
   return best;
 }
@@ -439,6 +444,17 @@ export function paginate(blocks: MeasuredBlock[], geo: Geometry): LayoutResult {
         // Doesn't fit. A block that can't fit even an empty full-height column region
         // is placed anyway (clipped and flagged), so layout always makes progress.
         const emptyRegion = !usedInInterval && iv.start <= startY + EPS && iv.end >= limit - EPS;
+        // In a region as empty as it gets, a break inside a unit beats cutting it off (gh #103).
+        const inside = emptyRegion && c.b.kind === "text" ? bestSplit(c, room, true) : null;
+        if (inside) {
+          if (!dryRun) place(pb, c, x, y + gap, colW, inside.end - c.offset + head, inside.end);
+          bottom = Math.max(bottom, y + gap + (inside.end - c.offset + head));
+          c.offset = inside.next;
+          release();
+          y = iv.end + geo.blockGap;
+          usedInInterval = false;
+          continue;
+        }
         if (emptyRegion && limit >= contentH - EPS && startY <= EPS) {
           if (!dryRun) place(pb, c, x, y, colW, iv.end - y, c.b.height, true);
           bottom = Math.max(bottom, iv.end);
@@ -505,6 +521,13 @@ export function paginate(blocks: MeasuredBlock[], geo: Geometry): LayoutResult {
         continue;
       }
       const pageEmpty = pb.items.every((it) => it.pinned) && bandTop <= EPS && c.offset === 0;
+      const inside = pageEmpty && iv && c.b.kind === "text" ? bestSplit(c, iv.end - iv.start, true) : null;
+      if (iv && inside) {
+        place(pb, c, 0, iv.start, contentW, inside.end - c.offset + head, inside.end);
+        c = { b, offset: inside.next };
+        y = iv.end + geo.blockGap;
+        continue;
+      }
       if (pageEmpty && iv) {
         place(pb, c, 0, iv.start, contentW, iv.end - iv.start, c.b.height, true);
         bandTop = contentH;

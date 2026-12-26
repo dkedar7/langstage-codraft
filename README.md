@@ -854,14 +854,17 @@ them (see `frontend/src/layout/paginate.ts`, which has its own unit tests):
   of a page: no pin and no reserved area. If it doesn't fit under what is already on the page,
   it goes to the foot of the next one.
 - Text splits only at paragraph or line boundaries, keeping at least two lines on each side.
-  A table splits between rows and repeats its header.
+  A table splits between rows and repeats its header. A code listing, block quote or callout
+  moves to the next page whole when it fits there; one taller than a page continues on the
+  next page, split between lines (and between a quote's paragraphs).
 - **Back-fill.** A chart, picture, video, row or set of tiles that doesn't fit at the bottom of
   a page used to move whole and leave the rest of the page empty. With back-fill on, the text
   after it (up to the next heading) fills the gap and the figure opens the next column or page.
   One figure steps aside at a time, so figures keep their order. It is on for new documents
   (`"backfill": true` in settings; Document → *Let text fill the gap before a figure*). A
   document saved before 0.9.0 keeps its pages as they were until you turn it on.
-- A block taller than a page is flagged rather than looping forever.
+- A block that can't split (a chart, picture, row) taller than a page is flagged rather than
+  looping forever.
 - A row of cells and a set of number tiles are each one block, measured at their width like a
   table. They need no logic of their own in the paginator.
 

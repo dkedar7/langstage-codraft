@@ -289,3 +289,33 @@ describe("paginate: keep a heading with the next block (gh #18)", () => {
     expect(at(r, "h").y).toBe(340);
   });
 });
+
+describe("paginate: breaks inside a unit (gh #103)", () => {
+  /** A text block of one unit `height` tall with a break every 20px, all `fallback`. */
+  const listing = (id: string, height: number, fallback: boolean): MeasuredBlock => {
+    const splits = [];
+    for (let y = 40; y <= height - 40; y += 20) splits.push(fallback ? { end: y, next: y, fallback } : { end: y, next: y });
+    return { id, kind: "text", role: "flow", full: false, height, splits };
+  };
+
+  it("a unit that fits a column moves there whole, its inside breaks unused", () => {
+    const r = paginate([atom("a", 300), listing("code", 200, true)], geo());
+    expect(r.blockPages.code).toEqual([2]);
+    expect(r.pages[1].items[0]).toMatchObject({ id: "code", y: 0, h: 200, fragment: false });
+  });
+
+  it("a unit taller than a column continues on the next page instead of being cut off", () => {
+    const r = paginate([atom("a", 100), listing("code", 900, false)], geo());
+    expect(r.blockPages.code).toEqual([1, 2, 3]);
+    expect(r.pages.flatMap((p) => p.items).some((i) => i.overflow)).toBe(false);
+    const pieces = r.pages.flatMap((p) => p.items.filter((i) => i.id === "code"));
+    expect(pieces.reduce((n, i) => n + i.h, 0)).toBe(900);
+  });
+
+  it("a fallback break is used at the top of an empty column rather than cutting off", () => {
+    // Taller than the column but marked fallback (it was measured against a larger page).
+    const r = paginate([listing("code", 600, true)], geo());
+    expect(r.pages.flatMap((p) => p.items).some((i) => i.overflow)).toBe(false);
+    expect(r.blockPages.code).toEqual([1, 2]);
+  });
+});

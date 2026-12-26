@@ -505,7 +505,8 @@ def export(doc_ids, fmts, output, data_dir, standalone, url, port, strict, as_js
                       + ". Give the block more height (or auto height), "
                       + ("shrink or remove a reserved area (Design), " if r.headers.get("X-Codraft-Reserved-Area")
                          else "")
-                      + "or shorten it; --strict makes this an error.")
+                      + "or shorten it (one on auto height that is still cut off is taller than a page: "
+                      + "split it into several blocks); --strict makes this an error.")
     finally:
         if sa is not None:
             sa.close()

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { blockWidth, paginate, type LayoutResult, type MeasuredBlock, type Split } from "../layout/paginate";
+import { blockWidth, contentSize, paginate, type LayoutResult, type MeasuredBlock, type Split } from "../layout/paginate";
 import { geometry } from "../layout/units";
 import type { Block, Settings, Theme } from "../types";
 import { BlockView, type RenderCtx } from "./BlockView";
@@ -58,9 +58,61 @@ function tableSplits(root: HTMLElement): { splits: Split[]; head: number } {
 
 const SPLITTABLE_UNITS = new Set(["P", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3", "H4", "H5", "H6", "TABLE", "HR", "DIV"]);
 
+/** Lines a break inside a unit keeps on each side. */
+const MIN_LINES = 2;
+
+/** A px line height for `el`: its computed one, or 1.2 × the font size for `normal`. */
+function linePx(el: Element): number {
+  const cs = getComputedStyle(el);
+  const lh = parseFloat(cs.lineHeight);
+  return lh > 0 ? lh : (parseFloat(cs.fontSize) || 0) * 1.2;
+}
+
+/** Breaks between the lines of `el` (y relative to `top`), keeping MIN_LINES on each
+ *  side, inside its padding and border. A code listing measures its lines on its `code`. */
+function lineSplits(el: HTMLElement, top: number, fallback: boolean): Split[] {
+  const cs = getComputedStyle(el);
+  const r = el.getBoundingClientRect();
+  const padTop = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0);
+  const padBottom = (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  const lh = linePx(el.tagName === "PRE" ? el.querySelector("code") || el : el);
+  if (!(lh > 0)) return [];
+  const lines = Math.round((r.height - padTop - padBottom) / lh);
+  const out: Split[] = [];
+  for (let k = MIN_LINES; k <= lines - MIN_LINES; k++) {
+    const y = r.top - top + padTop + k * lh;
+    out.push(fallback ? { end: y, next: y, fallback } : { end: y, next: y });
+  }
+  return out;
+}
+
+/** Breaks inside a block quote: between its paragraphs (and list items), and between the
+ *  lines of each. */
+function quoteSplits(el: HTMLElement, top: number, fallback: boolean): Split[] {
+  const kids: HTMLElement[] = [];
+  for (const k of Array.from(el.children) as HTMLElement[]) {
+    if ((k.tagName === "UL" || k.tagName === "OL") && k.children.length) kids.push(...(Array.from(k.children) as HTMLElement[]));
+    else kids.push(k);
+  }
+  const out: Split[] = [];
+  kids.forEach((k, i) => {
+    if (k.tagName === "P" || k.tagName === "PRE" || k.tagName === "LI") out.push(...lineSplits(k, top, fallback));
+    else if (k.tagName === "BLOCKQUOTE") out.push(...quoteSplits(k, top, fallback));
+    if (i < kids.length - 1) {
+      const end = k.getBoundingClientRect().bottom - top;
+      const next = kids[i + 1].getBoundingClientRect().top - top;
+      out.push(fallback ? { end, next: Math.max(end, next), fallback } : { end, next: Math.max(end, next) });
+    }
+  });
+  return out;
+}
+
 /** Break points inside a rendered text block: between paragraphs/list items, and
- *  between lines of a paragraph (keeping at least 2 lines on each side). */
-function textSplits(root: HTMLElement): Split[] {
+ *  between lines of a paragraph (keeping at least 2 lines on each side). A code listing
+ *  or block quote breaks inside too (gh #103): freely when it is taller than `column`
+ *  (it can never fit whole), and otherwise only as a last resort (a `fallback` split),
+ *  so one that fits still moves to the next column as one piece. */
+function textSplits(root: HTMLElement, column = Infinity): Split[] {
   const top = root.getBoundingClientRect().top;
   const units: HTMLElement[] = [];
   const refs = root.querySelector(".cd-refs");
@@ -95,6 +147,11 @@ function textSplits(root: HTMLElement): Split[] {
         splits.push({ end: y, next: y });
       }
     }
+    if (units[i].tagName === "PRE" || units[i].tagName === "BLOCKQUOTE") {
+      const fallback = uBottom - uTop <= column;
+      splits.push(...(units[i].tagName === "PRE"
+        ? lineSplits(units[i], top, fallback) : quoteSplits(units[i], top, fallback)));
+    }
     // A Markdown table inside the text splits between its rows too (its header is not repeated).
     if (units[i].tagName === "TABLE") splits.push(...rowSplits(units[i] as HTMLTableElement, top));
     if (i < units.length - 1) {
@@ -115,7 +172,7 @@ export function pinHeight(b: Block): number | null {
 }
 
 /** Block types that split across pages (at the points measured in the DOM). */
-const SPLITS = new Set(["text", "references", "table"]);
+const SPLITS = new Set(["text", "references", "table", "callout"]);
 /** Figure-like blocks: with back-fill on, one that does not fit lets the text after it fill the gap. */
 const FLOATS = new Set(["image", "video", "chart", "row", "stat"]);
 /** Blocks whose content can be taller than a fixed height (and is then cut off). */
@@ -195,6 +252,9 @@ export function useDocLayout(blocks: Block[], settings: Settings, theme: Theme |
     return w;
   }, [blocks, geo]);
 
+  // The tallest a piece of a block can be: a code listing or quote taller than this splits
+  // freely, a shorter one only when it would otherwise be cut off (gh #103).
+  const column = contentSize(geo).contentH;
   const measure = useCallback(() => {
     const box = boxRef.current;
     if (!box) return;
@@ -213,11 +273,15 @@ export function useDocLayout(blocks: Block[], settings: Settings, theme: Theme |
         out[id] = { height: Math.ceil(natural), natural, splits: t.splits, head: t.head };
         continue;
       }
-      const splits = b && (b.type === "text" || b.type === "references") ? textSplits(root) : [];
+      let splits = b && (b.type === "text" || b.type === "references" || b.type === "callout")
+        ? textSplits(root, column) : [];
+      // A callout is one box: it moves to the next column whole when it fits there, and
+      // breaks only when it can't fit any column (gh #103).
+      if (b?.type === "callout" && natural <= column) splits = splits.map((s) => ({ ...s, fallback: true }));
       out[id] = { height: Math.ceil(natural), natural, splits };
     }
     setMeasured((prev) => (JSON.stringify(prev) === JSON.stringify(out) ? prev : out));
-  }, [blocks]);
+  }, [blocks, column]);
 
   useLayoutEffect(() => {
     measure();

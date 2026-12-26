@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.14 — 2026-12-26
+
+**A code listing, block quote or callout taller than a page continues on the next page (#103).**
+It used to move to the top of the next page and lose everything past the bottom margin in
+PDF and HTML export (an 80-line listing stopped at line 45), with a warning whose advice
+(more height, auto height) couldn't help. Now a listing splits between lines and a quote
+between its paragraphs and lines, keeping at least two lines on each side, and a callout
+breaks the same way. One that fits on a page still moves there whole, so existing page breaks
+don't change. The cut-off warning also says that a block on auto height that is still cut off
+is taller than a page and needs splitting into several blocks.
+
 ## 0.12.13 — 2026-12-24
 
 **Text you type into a block is never thrown away by a failed save (#101).** The editor

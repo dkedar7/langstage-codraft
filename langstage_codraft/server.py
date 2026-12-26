@@ -1218,7 +1218,9 @@ def cut_off_hint(reserved: bool) -> str:
     """What a person can do about cut-off blocks. A reserved area pushes flowing blocks
     aside, so with one the area may be the cause, not the block's height (gh #97)."""
     area = "shrink or remove a reserved area (Design), " if reserved else ""
-    return f"Give the block more height (or auto height) in the editor, {area}or shorten its content."
+    return (f"Give the block more height (or auto height) in the editor, {area}or shorten its content. "
+            "A block on auto height that is still cut off is taller than a page: split it into "
+            "several blocks.")
 
 
 def cut_off_message(cut: list[dict], *, reserved: bool = False) -> str:

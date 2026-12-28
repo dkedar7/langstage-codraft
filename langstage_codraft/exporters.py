@@ -654,7 +654,7 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
                 add(ta[i1:i2], "del")
                 add(tb[j1:j2], "ins")
                 continue
-            for (key, was, st), (_, now, _st) in zip(ta[i1:i2], tb[j1:j2]):
+            for (key, was, st), (_, now, _st) in zip(ta[i1:i2], tb[j1:j2], strict=True):
                 # The same word with another space after it, where one side ends: the space
                 # is part of the change, or rejecting it joins two words (gh #107).
                 same = os.path.commonprefix([was, now])

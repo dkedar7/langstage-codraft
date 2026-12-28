@@ -10,7 +10,6 @@ from conftest import api  # noqa: E402
 
 from langstage_codraft.standalone import cut_off_of
 
-
 #: Every rendered line of text that a page edge or a block's cut goes through. The export
 #: prints this same page, where a block's piece is a box that hides the rest of it.
 SLICED = """() => {

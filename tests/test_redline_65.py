@@ -437,3 +437,40 @@ def test_export_document_passes_the_redline_on(monkeypatch, tmp_path):
     assert seen[-1] == {"strict": False, "since": "v1"}
     standalone.export_document(tmp_path, "doc_a", "docx", pending=True)
     assert seen[-1] == {"strict": False, "pending": True}
+
+
+def _text_after(data: bytes, keep: str) -> list[str]:
+    """Each paragraph's exact text, spaces included, with every change accepted
+    (``keep="ins"``) or rejected (``keep="del"``)."""
+    drop, out = ("del" if keep == "ins" else "ins"), []
+    for p in body(data).iter(q("p")):
+        out.append("".join(t.text or "" for t in p.iter(q("t"), q("delText")) if not inside(t, drop)))
+    return out
+
+
+@pytest.mark.parametrize("then, now", [
+    ("Costs rose sharply in May. They fell again in June.", "Costs rose sharply in May."),
+    ("Costs rose sharply in May.", "Costs rose sharply in May. They fell again in June."),
+    ("- Keep records for ten years", "- Keep records"),
+    ("Two is **here**. Three is here.", "Two is **here**."),
+    ("One two three four.", "One two four."),
+    ("One two three.", "Zero two."),
+])
+def test_accept_and_reject_give_back_the_exact_text_107(tmp_path, then, now):
+    st = Store(tmp_path / "c.db")
+    did = st.create_document("Update", {}, [])["id"]
+    b = st.insert_block(did, "text", {"markdown": then})["id"]
+    cp = st.create_checkpoint(did, "legal")
+    st.edit_block(b, content={"markdown": now})
+    data = exporters.to_docx(st, did, {}, [], plan=st.redline_since(did, cp["id"]))
+    check_well_formed(data)
+
+    def plain(md: str) -> str:
+        return md.replace("**", "").removeprefix("- ")
+
+    assert plain(now) in _text_after(data, "ins")
+    assert plain(then) in _text_after(data, "del")
+    # Word drops a run's outer spaces unless it is told to keep them.
+    for t in body(data).iter(q("t"), q("delText")):
+        if t.text and t.text != t.text.strip():
+            assert t.get("{http://www.w3.org/XML/1998/namespace}space") == "preserve"

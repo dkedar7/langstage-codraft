@@ -68,48 +68,76 @@ function linePx(el: Element): number {
   return lh > 0 ? lh : (parseFloat(cs.fontSize) || 0) * 1.2;
 }
 
-/** Breaks between the lines of `el` (y relative to `top`), keeping MIN_LINES on each
- *  side, inside its padding and border. A code listing measures its lines on its `code`. */
-function lineSplits(el: HTMLElement, top: number, fallback: boolean): Split[] {
-  const cs = getComputedStyle(el);
-  const r = el.getBoundingClientRect();
-  const padTop = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0);
-  const padBottom = (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-  const lh = linePx(el.tagName === "PRE" ? el.querySelector("code") || el : el);
-  if (!(lh > 0)) return [];
-  const lines = Math.round((r.height - padTop - padBottom) / lh);
+/** The breaks between lines of height `lh` that fill `y0` to `y1`, keeping MIN_LINES on
+ *  each side. The space is shared out between the lines, so a rounded or slightly taller
+ *  line box can't make the breaks drift into a line. */
+function evenSplits(y0: number, y1: number, lh: number): Split[] {
+  const lines = lh > 0 ? Math.round((y1 - y0) / lh) : 0;
   const out: Split[] = [];
   for (let k = MIN_LINES; k <= lines - MIN_LINES; k++) {
-    const y = r.top - top + padTop + k * lh;
-    out.push(fallback ? { end: y, next: y, fallback } : { end: y, next: y });
+    const y = y0 + (k * (y1 - y0)) / lines;
+    out.push({ end: y, next: y });
   }
   return out;
 }
 
-/** Breaks inside a block quote: between its paragraphs (and list items), and between the
- *  lines of each. */
-function quoteSplits(el: HTMLElement, top: number, fallback: boolean): Split[] {
+/** The part of `el` inside its padding and border (y relative to `top`). */
+function innerSpan(el: HTMLElement, top: number): [number, number] {
+  const cs = getComputedStyle(el);
+  const r = el.getBoundingClientRect();
+  return [
+    r.top - top + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0),
+    r.bottom - top - (parseFloat(cs.paddingBottom) || 0) - (parseFloat(cs.borderBottomWidth) || 0),
+  ];
+}
+
+/** Breaks between the lines of `el`. A listing's `code` is inline and set smaller, so its
+ *  lines are as tall as the `pre`'s line height, not the code's own (gh #105). */
+function lineSplits(el: HTMLElement, top: number): Split[] {
+  const code = el.tagName === "PRE" ? el.querySelector("code") : null;
+  const lh = linePx(code && getComputedStyle(code).display !== "inline" ? code : el);
+  return evenSplits(...innerSpan(el, top), lh);
+}
+
+/** Breaks inside a listing, block quote or list item: between the paragraphs, listings,
+ *  quotes and list items it holds, and between the lines of each. */
+function insideSplits(el: HTMLElement, top: number): Split[] {
+  if (el.tagName === "TABLE") return rowSplits(el as HTMLTableElement, top);
+  if (el.tagName === "PRE" || el.tagName === "P") return lineSplits(el, top);
   const kids: HTMLElement[] = [];
   for (const k of Array.from(el.children) as HTMLElement[]) {
     if ((k.tagName === "UL" || k.tagName === "OL") && k.children.length) kids.push(...(Array.from(k.children) as HTMLElement[]));
-    else kids.push(k);
+    else if (SPLITTABLE_UNITS.has(k.tagName)) kids.push(k);
   }
+  if (!kids.length) return lineSplits(el, top);
   const out: Split[] = [];
-  kids.forEach((k, i) => {
-    if (k.tagName === "P" || k.tagName === "PRE" || k.tagName === "LI") out.push(...lineSplits(k, top, fallback));
-    else if (k.tagName === "BLOCKQUOTE") out.push(...quoteSplits(k, top, fallback));
-    if (i < kids.length - 1) {
-      const end = k.getBoundingClientRect().bottom - top;
-      const next = kids[i + 1].getBoundingClientRect().top - top;
-      out.push(fallback ? { end, next: Math.max(end, next), fallback } : { end, next: Math.max(end, next) });
+  const topOf = (k: HTMLElement) => k.getBoundingClientRect().top - top;
+  // A tight list item's own text comes before its nested list, in no element of its own.
+  if (el.tagName === "LI") {
+    const start = innerSpan(el, top)[0];
+    const first = topOf(kids[0]);
+    const lh = linePx(el);
+    const lines = Math.floor((first - start) / lh + 0.1);
+    if (lines >= 1) {
+      out.push(...evenSplits(start, start + lines * lh, lh), { end: start + lines * lh, next: first });
     }
+  }
+  kids.forEach((k, i) => {
+    out.push(...insideSplits(k, top));
+    if (i === kids.length - 1 || /^H\d$/.test(k.tagName)) return;   // a heading stays with what follows
+    const end = k.getBoundingClientRect().bottom - top;
+    out.push({ end, next: Math.max(end, topOf(kids[i + 1])) });
   });
   return out;
 }
 
+/** Units that break inside as well as around: freely when taller than a column, otherwise
+ *  only as a last resort (gh #103, #106). */
+const BREAK_INSIDE = new Set(["PRE", "BLOCKQUOTE", "LI"]);
+
 /** Break points inside a rendered text block: between paragraphs/list items, and
- *  between lines of a paragraph (keeping at least 2 lines on each side). A code listing
- *  or block quote breaks inside too (gh #103): freely when it is taller than `column`
+ *  between lines of a paragraph (keeping at least 2 lines on each side). A code listing,
+ *  block quote or list item breaks inside too (gh #103, #106): freely when it is taller than `column`
  *  (it can never fit whole), and otherwise only as a last resort (a `fallback` split),
  *  so one that fits still moves to the next column as one piece. */
 function textSplits(root: HTMLElement, column = Infinity): Split[] {
@@ -147,10 +175,9 @@ function textSplits(root: HTMLElement, column = Infinity): Split[] {
         splits.push({ end: y, next: y });
       }
     }
-    if (units[i].tagName === "PRE" || units[i].tagName === "BLOCKQUOTE") {
-      const fallback = uBottom - uTop <= column;
-      splits.push(...(units[i].tagName === "PRE"
-        ? lineSplits(units[i], top, fallback) : quoteSplits(units[i], top, fallback)));
+    if (BREAK_INSIDE.has(units[i].tagName)) {
+      const inside = insideSplits(units[i], top);
+      splits.push(...(uBottom - uTop <= column ? inside.map((x) => ({ ...x, fallback: true })) : inside));
     }
     // A Markdown table inside the text splits between its rows too (its header is not repeated).
     if (units[i].tagName === "TABLE") splits.push(...rowSplits(units[i] as HTMLTableElement, top));

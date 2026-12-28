@@ -15,6 +15,7 @@ that isn't plain text, so:
 from __future__ import annotations
 
 import io
+import os
 import re
 from typing import Any
 
@@ -640,12 +641,28 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
                 i = j + 1
 
         sm = SequenceMatcher(None, [t[0] for t in ta], [t[0] for t in tb], autojunk=False)
+        pieces: list[tuple[list, str | None]] = []
+
+        def add(toks, op):
+            if toks and pieces and pieces[-1][1] == op:
+                pieces[-1][0].extend(toks)
+            elif toks:
+                pieces.append((list(toks), op))
+
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
-            if tag == "equal":
-                put(tb[j1:j2], None)
+            if tag != "equal":
+                add(ta[i1:i2], "del")
+                add(tb[j1:j2], "ins")
                 continue
-            put(ta[i1:i2], "del")
-            put(tb[j1:j2], "ins")
+            for (key, was, st), (_, now, _st) in zip(ta[i1:i2], tb[j1:j2]):
+                # The same word with another space after it, where one side ends: the space
+                # is part of the change, or rejecting it joins two words (gh #107).
+                same = os.path.commonprefix([was, now])
+                add([(key, same, st)], None)
+                add([(key, was[len(same):], st)] if was != same else [], "del")
+                add([(key, now[len(same):], st)] if now != same else [], "ins")
+        for toks, op in pieces:
+            put(toks, op)
         return marks
 
     def md_runs_of(kind: str, text: str) -> list:

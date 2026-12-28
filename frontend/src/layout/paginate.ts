@@ -234,7 +234,7 @@ function leadHeight(cursors: Cursor[], qi: number, gap: number): number | null {
   // A figure that can step aside doesn't hold the heading back: the text after the figure
   // is what the heading has to stay with.
   if (d.b.float && d.b.kind === "atomic" && !d.floated && backfills(cursors[k + 1])) d = cursors[k + 1];
-  const first = d.b.kind === "text" ? (d.b.splits || []).find((s) => s.end > d.offset + EPS) : undefined;
+  const first = d.b.kind === "text" ? (d.b.splits || []).find((s) => !s.fallback && s.end > d.offset + EPS) : undefined;
   return h + gap + (first ? first.end - d.offset : d.b.height - d.offset);
 }
 

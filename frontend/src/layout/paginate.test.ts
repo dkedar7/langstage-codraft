@@ -318,4 +318,10 @@ describe("paginate: breaks inside a unit (gh #103)", () => {
     expect(r.pages.flatMap((p) => p.items).some((i) => i.overflow)).toBe(false);
     expect(r.blockPages.code).toEqual([1, 2]);
   });
+
+  it("a heading goes with a unit that moves whole, not with its unused inside break (gh #106)", () => {
+    const r = paginate([atom("a", 300), atom("h", 30, { keepWithNext: true }), listing("list", 200, true)], geo());
+    expect(r.blockPages.h).toEqual([2]);
+    expect(r.blockPages.list).toEqual([2]);
+  });
 });

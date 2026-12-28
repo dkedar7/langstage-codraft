@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.15 — 2026-12-28
+
+**A page break inside a code listing falls between two lines (#105).** Since 0.12.14 it
+usually went through a line, so half of the text printed at the bottom of one page and half
+at the top of the next. The same goes for a listing inside a quote or a list item.
+
+**A list item taller than a page continues on the next page (#106).** A runbook step with a
+long listing, or a contract clause with many paragraphs, lost the rest of the item and every
+item after it. It now breaks between its paragraphs, listings, nested items and lines. An
+item that fits on a page still moves there whole, so existing page breaks don't change.
+
+**Rejecting a change in the redline Word export keeps the space between words (#107).** When
+an edit cut the end of a paragraph, the space before the cut wasn't part of the tracked
+deletion, so rejecting it gave "in May.They fell".
+
 ## 0.12.14 — 2026-12-26
 
 **A code listing, block quote or callout taller than a page continues on the next page (#103).**

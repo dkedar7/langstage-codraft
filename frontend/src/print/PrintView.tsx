@@ -31,6 +31,8 @@ export function PrintView({ docId }: { docId: string }) {
     Promise.all([api.getDoc(docId, preview), api.config()]).then(([d, c]) => {
       // A PDF's /Title is the print page's title: the document's, not the app's (gh #89).
       document.title = d.title || "Untitled";
+      // And its /Lang is the page's language (gh #96).
+      document.documentElement.lang = langCode(d.settings);
       setDoc(d);
       setCfg(c);
     }).catch((e) => setErr(String(e.message || e)));
@@ -105,6 +107,8 @@ function PrintPages({ doc, cfg }: { doc: Doc; cfg: AppConfig }) {
             const cut = it.overflow || (!!fixed && CLIPS.has(b.type) && (measured[b.id]?.natural ?? 0) > fixed + 1);
             return (
               <div key={`${it.id}-${it.offset}`} className="cd-item" data-block-id={it.id} data-type={b.type} data-fragment={it.fragment ? "1" : "0"}
+                // A masthead repeated on every page is read out, and bookmarked, once (gh #96).
+                aria-hidden={it.repeated || undefined}
                 data-overflow={cut ? "1" : "0"}
                 data-natural={cut && fixed && measured[b.id]?.natural ? Math.ceil(measured[b.id].natural) : undefined}
                 data-box={cut && fixed ? Math.round(fixed) : undefined}

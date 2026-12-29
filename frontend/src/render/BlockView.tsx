@@ -72,9 +72,16 @@ function figureStyle(fixedHeight?: number | null): React.CSSProperties {
 }
 const FILL: React.CSSProperties = { flex: "1 1 0", minHeight: 0 };
 
+/** What a screen reader says for a chart: its caption or title (gh #96). */
+function chartLabel(c: Record<string, any>): string {
+  const own = c.spec?.title;
+  const title = typeof own === "string" ? own : typeof own?.text === "string" ? own.text : "";
+  return c.alt || c.caption || c.title || title || "Chart";
+}
+
 /** The chart of a fixed-height figure: it is drawn at the height the label, source and caption
  *  leave it, so a caption that wraps makes the chart shorter and nothing is cut off. */
-function FillChart({ spec, width, estimate }: { spec: any; width: number; estimate: number }) {
+function FillChart({ spec, width, estimate, label }: { spec: any; width: number; estimate: number; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(estimate);
   useLayoutEffect(() => {
@@ -90,7 +97,7 @@ function FillChart({ spec, width, estimate }: { spec: any; width: number; estima
     ro.observe(el);
     return () => ro.disconnect();
   }, [estimate, width]);
-  return <div ref={ref} style={{ ...FILL, overflow: "hidden" }}><Chart spec={spec} width={width} height={h} /></div>;
+  return <div ref={ref} style={{ ...FILL, overflow: "hidden" }}><Chart spec={spec} width={width} height={h} label={label} /></div>;
 }
 
 /** Step a table that is wider than its column through the fit levels in styles.css until it
@@ -239,7 +246,7 @@ function BlockBody({ block, width, ctx, fixedHeight, pageNo }: {
           <FigureFrame c={{ ...c, caption: "" }}>
           {isSketch && ctx.editing && <span className="cd-sketch-tag">Sketch: ask {ctx.agent || "the agent"} to turn it into an image</span>}
           {src ? (
-            <img src={src} alt={c.alt || ""} style={fixedHeight
+            <img src={src} alt={c.alt || c.caption || c.title || ""} style={fixedHeight
               ? { width: "100%", ...FILL, objectFit: c.fit || "contain" }
               : { width: "100%", height: "auto", maxHeight: 640, objectFit: "contain" }} />
           ) : (
@@ -290,8 +297,8 @@ function BlockBody({ block, width, ctx, fixedHeight, pageNo }: {
         <figure className="cd-figure" style={figureStyle(fixedHeight)}>
           <FigureFrame c={{ ...c, caption: "" }}>
             {fixedHeight
-              ? <FillChart spec={c.spec} width={cw} estimate={Math.max(24, fixedHeight - frameHeight(c, boxed))} />
-              : <Chart spec={c.spec} width={cw} height={Number(c.spec?.height) || DEFAULT_CHART_HEIGHT} />}
+              ? <FillChart spec={c.spec} width={cw} label={chartLabel(c)} estimate={Math.max(24, fixedHeight - frameHeight(c, boxed))} />
+              : <Chart spec={c.spec} width={cw} label={chartLabel(c)} height={Number(c.spec?.height) || DEFAULT_CHART_HEIGHT} />}
           </FigureFrame>
           {c.caption ? <figcaption>{c.caption}</figcaption> : null}
         </figure>

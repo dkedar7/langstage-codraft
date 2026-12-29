@@ -13,7 +13,7 @@ function settle(delta: number) {
 export const DEFAULT_CHART_HEIGHT = 220;
 
 /** A Vega-Lite chart rendered as SVG (crisp in PDF). Fixed height so layout is deterministic. */
-export function Chart({ spec, width, height }: { spec: any; width: number; height: number }) {
+export function Chart({ spec, width, height, label }: { spec: any; width: number; height: number; label?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const key = JSON.stringify(spec) + width + "x" + height;
@@ -32,6 +32,10 @@ export function Chart({ spec, width, height }: { spec: any; width: number; heigh
         if (cancelled || !ref.current) return;
         const res = await embed(ref.current, chartSpec(spec, width, height), { renderer: "svg", actions: false });
         view = res.view;
+        // The chart is described as one picture (role="img" below). Vega also labels every axis
+        // and mark, which a tagged PDF would list as one figure each (gh #96).
+        ref.current?.querySelectorAll("svg, svg *").forEach((n) =>
+          ["role", "aria-label", "aria-roledescription"].forEach((a) => n.removeAttribute(a)));
         setError(null);
       } catch (e: any) {
         if (!cancelled) setError(String(e?.message || e));
@@ -47,7 +51,7 @@ export function Chart({ spec, width, height }: { spec: any; width: number; heigh
   }, [key]);
 
   return (
-    <div style={{ width, height, overflow: "hidden" }}>
+    <div role="img" aria-label={label} style={{ width, height, overflow: "hidden" }}>
       {error ? <div className="cd-chart-error">Chart error: {error}</div> : <div ref={ref} />}
     </div>
   );

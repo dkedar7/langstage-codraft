@@ -210,7 +210,9 @@ class Renderer:
             await _cut(page, info)
             await page.emulate_media(media="print")
             await page.wait_for_function(READY_JS, timeout=30000)
-            return await page.pdf(prefer_css_page_size=True, print_background=True)
+            # Bookmarks from the headings and a tagged structure (gh #96). Chromium builds both
+            # from the page's DOM; the drawn pages are the same with or without them.
+            return await page.pdf(prefer_css_page_size=True, print_background=True, outline=True, tagged=True)
         finally:
             await ctx.close()
 

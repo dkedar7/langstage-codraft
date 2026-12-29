@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.16 — 2026-12-28
+
+**An exported PDF has bookmarks and accessibility tags (#96).** The headings become the PDF
+reader's bookmarks, at their levels. Headings, paragraphs, tables and figures are tagged for
+screen readers, with the document's language and each picture's or chart's caption (or its alt
+text or title) as its description. Running headers and footers are skipped, and a masthead
+repeated on every page is read and bookmarked once. The pages look the same; the file is
+larger, mostly for long tables. These are tagged PDFs, not a claim of PDF/UA conformance.
+
 ## 0.12.15 — 2026-12-28
 
 **A page break inside a code listing falls between two lines (#105).** Since 0.12.14 it

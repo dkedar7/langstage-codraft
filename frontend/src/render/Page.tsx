@@ -96,6 +96,7 @@ export function PageFurniture({ settings, geo, page, firstBody, pageNo, ctx, onC
       {parts.map(({ part, text, rule }) => (
         <div key={part} className={`cd-hf cd-hf-${part}${rule ? " cd-hf-rule" : ""}${onClick ? " cd-hf-click" : ""} cd-item`}
           data-type="furniture" data-testid={`page-${part}`}
+          aria-hidden={ctx.print || undefined} // an exported PDF's screen reader skips it (gh #96)
           style={{ left: geo.margin.left, right: geo.margin.right, height: part === "header" ? geo.margin.top : geo.margin.bottom,
             [part === "header" ? "top" : "bottom"]: 0 }}
           title={onClick ? `Running ${part}: edit it in Design` : undefined}

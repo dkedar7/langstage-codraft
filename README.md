@@ -55,7 +55,9 @@ you ask it to.
 - **Export matches the screen.** PDF, PNG/JPG per page, or a self-contained HTML zip, all
   rendered by the same component as the editor (CI checks them pixel for pixel). Also Word
   (`.docx`, editable and reflowing), PowerPoint (`.pptx`, one slide per page, with editable text
-  boxes where the paginator put them), and an animated GIF or MP4 page slideshow. Batch jobs
+  boxes where the paginator put them), and an animated GIF or MP4 page slideshow. A PDF has
+  bookmarks from your headings and is tagged for screen readers; give a picture a caption or
+  alt text and it is described too. Batch jobs
   export straight from the data directory, [with no server running](#export-without-a-running-server).
 - **Sketch it, get an image.** Draw on an image block; the agent looks at the sketch
   (`view_sketch`) and turns it into an image with its image tool, or says it can't.

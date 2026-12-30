@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.17 — 2026-12-30
 
 **Word import keeps the clause numbers Word shows (#110).** Automatic numbers were dropped or
 restarted: clause 3 became 1 after an ordinary paragraph, `4.1.1` disappeared, and "see clause

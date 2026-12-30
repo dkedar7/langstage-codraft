@@ -34,26 +34,56 @@ function ruleBelow(row: HTMLTableRowElement | null | undefined): number {
 }
 
 /** Break points between the body rows of a table (y relative to `top`). A piece ends just
- *  below the rule under its last row, and the next one starts there. */
-function rowSplits(table: HTMLTableElement, top: number): Split[] {
+ *  below the rule under its last row, and the next one starts there. A row taller than
+ *  `room` can't fit on any page, so it breaks between its lines too, and the table may also
+ *  break right before and after it (gh #112). */
+function rowSplits(table: HTMLTableElement, top: number, room = Infinity): Split[] {
   const rows = Array.from(table.tBodies).flatMap((tb) => Array.from(tb.rows));
+  const tall = rows.map((r) => r.getBoundingClientRect().height > room);
   const out: Split[] = [];
-  for (let k = MIN_ROWS; k <= rows.length - MIN_ROWS; k++) {
-    const y = rows[k].getBoundingClientRect().top - top + ruleBelow(rows[k - 1]);
-    out.push({ end: y, next: y });
-  }
+  rows.forEach((row, k) => {
+    if (k > 0 && ((k >= MIN_ROWS && k <= rows.length - MIN_ROWS) || tall[k - 1] || tall[k])) {
+      const y = row.getBoundingClientRect().top - top + ruleBelow(rows[k - 1]);
+      out.push({ end: y, next: y });
+    }
+    if (tall[k]) out.push(...cellSplits(row, top));
+  });
   return out;
 }
 
+/** Breaks between the lines of a row's tallest cell that go through no text in any cell. */
+function cellSplits(row: HTMLTableRowElement, top: number): Split[] {
+  const cells = Array.from(row.cells);
+  const range = document.createRange();
+  const boxes = cells.map((c) => {
+    range.selectNodeContents(c);
+    return range.getBoundingClientRect();
+  });
+  const tallest = boxes.reduce((a, b, i) => (b.height > boxes[a].height ? i : a), 0);
+  const cell = cells[tallest];
+  if (!cell) return [];
+  // The other cells' lines: their text is set the same, but may start lower or be smaller.
+  const others = cells.filter((c) => c !== cell).flatMap((c) => {
+    range.selectNodeContents(c);
+    return Array.from(range.getClientRects()).map((r) => [r.top - top, r.bottom - top]);
+  });
+  const lh = linePx(cell);
+  const y0 = innerSpan(cell, top)[0];
+  // The row can be taller than its text (a fixed height); the lines end where the text does.
+  const lines = Math.max(1, Math.round(boxes[tallest].height / lh));
+  return evenSplits(y0, y0 + lines * lh, lh)
+    .filter((s) => !others.some(([a, b]) => a < s.end - 2 && b > s.end + 2));
+}
+
 /** A table block: it splits between rows, and each continued piece repeats the header row. */
-function tableSplits(root: HTMLElement): { splits: Split[]; head: number } {
+function tableSplits(root: HTMLElement, column = Infinity): { splits: Split[]; head: number } {
   const table = root.querySelector<HTMLTableElement>("table.cd-table");
   if (!table) return { splits: [], head: 0 };
   const top = root.getBoundingClientRect().top;
   const first = table.tBodies[0]?.rows[0];
   const head = table.tHead && first
     ? Math.max(0, first.getBoundingClientRect().top - top + ruleBelow(table.tHead.rows[table.tHead.rows.length - 1])) : 0;
-  return { splits: rowSplits(table, top), head };
+  return { splits: rowSplits(table, top, column - head), head };
 }
 
 const SPLITTABLE_UNITS = new Set(["P", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3", "H4", "H5", "H6", "TABLE", "HR", "DIV"]);
@@ -101,8 +131,8 @@ function lineSplits(el: HTMLElement, top: number): Split[] {
 
 /** Breaks inside a listing, block quote or list item: between the paragraphs, listings,
  *  quotes and list items it holds, and between the lines of each. */
-function insideSplits(el: HTMLElement, top: number): Split[] {
-  if (el.tagName === "TABLE") return rowSplits(el as HTMLTableElement, top);
+function insideSplits(el: HTMLElement, top: number, column = Infinity): Split[] {
+  if (el.tagName === "TABLE") return rowSplits(el as HTMLTableElement, top, column);
   if (el.tagName === "PRE" || el.tagName === "P") return lineSplits(el, top);
   const kids: HTMLElement[] = [];
   for (const k of Array.from(el.children) as HTMLElement[]) {
@@ -123,7 +153,7 @@ function insideSplits(el: HTMLElement, top: number): Split[] {
     }
   }
   kids.forEach((k, i) => {
-    out.push(...insideSplits(k, top));
+    out.push(...insideSplits(k, top, column));
     if (i === kids.length - 1 || /^H\d$/.test(k.tagName)) return;   // a heading stays with what follows
     const end = k.getBoundingClientRect().bottom - top;
     out.push({ end, next: Math.max(end, topOf(kids[i + 1])) });
@@ -176,11 +206,11 @@ function textSplits(root: HTMLElement, column = Infinity): Split[] {
       }
     }
     if (BREAK_INSIDE.has(units[i].tagName)) {
-      const inside = insideSplits(units[i], top);
+      const inside = insideSplits(units[i], top, column);
       splits.push(...(uBottom - uTop <= column ? inside.map((x) => ({ ...x, fallback: true })) : inside));
     }
     // A Markdown table inside the text splits between its rows too (its header is not repeated).
-    if (units[i].tagName === "TABLE") splits.push(...rowSplits(units[i] as HTMLTableElement, top));
+    if (units[i].tagName === "TABLE") splits.push(...rowSplits(units[i] as HTMLTableElement, top, column));
     if (i < units.length - 1) {
       const nextTop = units[i + 1].getBoundingClientRect().top - top;
       // Keep a heading with the paragraph that follows it.
@@ -296,7 +326,7 @@ export function useDocLayout(blocks: Block[], settings: Settings, theme: Theme |
       // A block with a fixed height keeps it; its content's own height says whether it is cut off.
       const natural = fixed ? Math.max(box, root.scrollHeight) : box;
       if (b?.type === "table") {
-        const t = tableSplits(root);
+        const t = tableSplits(root, column);
         out[id] = { height: Math.ceil(natural), natural, splits: t.splits, head: t.head };
         continue;
       }

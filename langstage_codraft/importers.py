@@ -837,6 +837,134 @@ def _md_escape(s: str) -> str:
     return re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", s)
 
 
+def _md_line_starts(md: str) -> str:
+    """Escape what would read as Markdown structure at the start of a line. A number's
+    backslash goes before its dot or bracket: ``\\1.`` prints the backslash (gh #111)."""
+    md = re.sub(r"(?m)^(#{1,6} |> |[-+] )", r"\\\1", md)
+    return re.sub(r"(?m)^(\d{1,9})([.)])(?= |$)", r"\1\\\2", md)
+
+
+def _roman(n: int) -> str:
+    out = ""
+    for value, mark in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"),
+                        (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+        while n >= value:
+            out, n = out + mark, n - value
+    return out
+
+
+def _word_number(n: int, fmt: str) -> str:
+    """``n`` as Word writes it in a list numbered ``fmt`` (a ``w:numFmt`` value)."""
+    if fmt == "none":
+        return ""
+    if fmt in ("lowerLetter", "upperLetter") and n > 0:
+        s = chr(ord("a") + (n - 1) % 26) * ((n - 1) // 26 + 1)  # z, aa, bb: Word repeats the letter
+        return s if fmt == "lowerLetter" else s.upper()
+    if fmt in ("lowerRoman", "upperRoman") and 0 < n < 4000:
+        return _roman(n) if fmt == "lowerRoman" else _roman(n).upper()
+    if fmt == "decimalZero":
+        return f"{n:02d}"
+    if fmt == "ordinal":
+        return f"{n}{'th' if n % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+    return str(n)
+
+
+class _WordNumbers:
+    """The automatic numbers Word shows (gh #110): what each numbered paragraph's list,
+    level and label are, counting through the document as Word does.
+
+    A list's levels and formats are in the numbering part. A paragraph names its list
+    itself or through its style, and lists that share an ``abstractNum`` share its count.
+    """
+
+    def __init__(self, numbering: Any, styles: Any) -> None:
+        self.levels: dict[str, dict[int, dict[str, Any]]] = {}  # abstractNum id -> level -> format
+        self.nums: dict[str, tuple[str, dict[int, int]]] = {}  # numId -> (abstractNum id, start overrides)
+        self.style_level: dict[tuple[str, str], int] = {}  # (abstractNum id, style id) -> level
+        self.styles: dict[str, tuple[str, str | None, int | None]] = {}  # style id -> (based on, numId, level)
+        self.counts: dict[str, dict[int, int]] = {}
+        self.started: set[tuple[str, int]] = set()
+
+        def val(el: Any, tag: str) -> str | None:
+            x = el.find(_W + tag) if el is not None else None
+            return x.get(_W + "val") if x is not None else None
+
+        for a in numbering.iter(_W + "abstractNum") if numbering is not None else ():
+            aid = a.get(_W + "abstractNumId") or ""
+            levels = self.levels.setdefault(aid, {})
+            for lvl in a.iter(_W + "lvl"):
+                i = _int(lvl.get(_W + "ilvl"))
+                restart = val(lvl, "lvlRestart")
+                levels[i] = {"fmt": val(lvl, "numFmt") or "decimal", "text": val(lvl, "lvlText") or "",
+                             "start": _int(val(lvl, "start"), 1), "legal": _on(lvl.find(_W + "isLgl")),
+                             "restart": _int(restart) if restart is not None else None}
+                if val(lvl, "pStyle"):
+                    self.style_level[(aid, val(lvl, "pStyle") or "")] = i
+        for n in numbering.iter(_W + "num") if numbering is not None else ():
+            over = {_int(o.get(_W + "ilvl")): _int(val(o, "startOverride"), 1)
+                    for o in n.iter(_W + "lvlOverride") if o.find(_W + "startOverride") is not None}
+            self.nums[n.get(_W + "numId") or ""] = (val(n, "abstractNumId") or "", over)
+        for s in styles.iter(_W + "style") if styles is not None else ():
+            ppr = s.find(_W + "pPr")
+            numpr = ppr.find(_W + "numPr") if ppr is not None else None
+            level = val(numpr, "ilvl")
+            self.styles[s.get(_W + "styleId") or ""] = (
+                val(s, "basedOn") or "", val(numpr, "numId"), _int(level) if level is not None else None)
+
+    def of(self, p: Any) -> tuple[str, int, str] | None:
+        """Count paragraph ``p`` and return ``('ul' | 'ol', level, label)``, or ``None`` when
+        it isn't in a list. A bullet's label is empty."""
+        ppr = p.find(_W + "pPr")
+        if ppr is None:
+            return None
+        numpr, ps = ppr.find(_W + "numPr"), ppr.find(_W + "pStyle")
+        num_id = level = None
+        if numpr is not None:
+            ni, il = numpr.find(_W + "numId"), numpr.find(_W + "ilvl")
+            num_id = ni.get(_W + "val") if ni is not None else None
+            level = _int(il.get(_W + "val")) if il is not None else None
+        style = (ps.get(_W + "val") or "") if ps is not None else ""
+        for _ in range(12):  # a style chain, and never a cycle
+            if num_id is not None or style not in self.styles:
+                break
+            base, num_id, styled = self.styles[style]
+            if num_id is not None and level is None:
+                aid = self.nums.get(num_id, ("", {}))[0]
+                level = styled if styled is not None else self.style_level.get((aid, style))
+            style = base
+        if num_id is None or num_id not in self.nums:
+            return None
+        aid, over = self.nums[num_id]
+        levels = self.levels.get(aid) or {}
+        level = max(0, min(level or 0, 8))
+        this = levels.get(level)
+        if this is None:
+            return None
+        counts = self.counts.setdefault(aid, {})
+        if level in over and (num_id, level) not in self.started:
+            counts.pop(level, None)
+        self.started.add((num_id, level))
+        start = over.get(level, this["start"])
+        counts[level] = counts[level] + 1 if level in counts else start
+        for i in range(level):
+            counts.setdefault(i, levels.get(i, {}).get("start", 1))
+        for i in [i for i in counts if i > level]:
+            # A deeper level starts again, unless it says never (0) or only after a higher one.
+            restart = levels.get(i, {}).get("restart")
+            if restart is None or 0 < level + 1 <= restart:
+                del counts[i]
+        if this["fmt"] == "bullet":
+            return "ul", level, ""
+
+        def number(m: re.Match) -> str:
+            i = int(m.group(1)) - 1
+            fmt = levels.get(i, {}).get("fmt", "decimal")
+            return _word_number(counts.get(i, 1), "decimal" if this["legal"] and i != level else fmt)
+
+        label = re.sub(r"%([1-9])", number, this["text"]).strip()
+        return ("ol", level, label) if label else None
+
+
 def _check_docx_zip(data: bytes) -> None:
     if data[:4] == b"\xd0\xcf\x11\xe0":
         raise Invalid("this is a legacy Word .doc file; save it as .docx and import that")
@@ -889,6 +1017,14 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
             if txt:
                 notes_text[(kind, fn.get(_W + "id") or "")] = txt
 
+    try:
+        numbering = part.numbering_part.element
+    except Exception:  # noqa: BLE001 - a file without lists has no numbering part
+        numbering = None
+    try:
+        numbers = _WordNumbers(numbering, d.styles.element)
+    except Exception:  # noqa: BLE001 - damaged numbering: the text still imports
+        numbers = _WordNumbers(None, None)
     styles_seen: dict[str, list[str]] = {}
     kinds_seen: dict[tuple[str, int], str] = {}
 
@@ -1079,13 +1215,14 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
         md = re.sub(r"[ \t]+\n", "  \n", md) if "\n" in md else md
         md = md.strip()
         # A line that would read as Markdown structure is plain text here.
-        return re.sub(r"(?m)^(#{1,6} |> |[-+] |\d{1,9}[.)] )", lambda m: "\\" + m.group(1), md)
+        return _md_line_starts(md)
 
     def plain(parts: list[tuple]) -> str:
         return re.sub(r"\s+", " ", "".join(p[1] for p in parts if p[0] == "text")).strip()
 
     pending: list[tuple[str, list[dict]]] = []
-    list_open = {"on": False}
+    # An open list: the Word level it started at, and its last number at that level.
+    list_open: dict[str, Any] = {"on": False, "base": 0, "last": None}
 
     def flush() -> None:
         list_open["on"] = False
@@ -1122,6 +1259,8 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
         name = names[0] if names else ""
         ppr = p.find(_W + "pPr")
         parts = inlines(p)
+        num = numbers.of(p)  # counted even when the paragraph is empty, as Word does
+        label = num[2] if num else ""
         boxes = [x[1] for x in parts if x[0] == "box"]
         if any(n.startswith("toc ") or n == "toc heading" for n in names):
             if not state["toc"]:
@@ -1152,10 +1291,11 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
                     level = int(heading[-1])
                 else:
                     level = int(outline.get(_W + "val")) + 1
+                text = f"{label} {plain(parts)}" if label else plain(parts)
                 for x in parts:  # footnotes on a heading still count as its references
                     if x[0] == "note":
                         to_markdown([x], refs)
-                b.add("heading", {"text": plain(parts), "level": max(1, min(level, 6))}, refs=refs,
+                b.add("heading", {"text": text, "level": max(1, min(level, 6))}, refs=refs,
                       meta="title" if is_title else "")
             elif name == "subtitle":
                 flush()
@@ -1178,13 +1318,30 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
                     pending.append(("```\n" + raw + "\n```", []))
                     state["code"] = True
             else:
-                lk = list_kind(p, names)
+                lk = list_kind(p, names) or (num[:2] if num else None)
                 md = to_markdown(text_parts, refs)
+                # Markdown writes "3." itself. "1.1" or "(a)" has no list there, so it is text:
+                # inside the list item above it, or a paragraph of its own.
+                own = bool(label) and not re.fullmatch(r"(0|[1-9]\d{0,8})\.", label)
+                if own:
+                    md = _md_line_starts(f"{_md_escape(label)} {md}")
+                    if not (lk and list_open["on"] and lk[1] > list_open["base"]):
+                        lk = None
                 if lk:
-                    line = "    " * lk[1] + ("1. " if lk[0] == "ol" else "- ") + md.replace("\n", "\n" + "    " * (lk[1] + 1))
+                    number = int(label[:-1]) if label and not own else None
+                    last = list_open["last"]
+                    if number is not None and last is not None and lk[1] == list_open["base"] and number != last + 1:
+                        list_open["on"] = False  # another list: in this one it would just count on
+                    if not list_open["on"]:
+                        list_open.update(base=lk[1], last=None)
+                    depth = 1 if own else max(0, lk[1] - list_open["base"])
+                    if depth == 0:
+                        list_open["last"] = number
+                    mark = "" if own else f"{label or '1.'} " if lk[0] == "ol" else "- "
+                    line = "    " * depth + mark + md.replace("\n", "\n" + "    " * (depth if own else depth + 1))
                     if list_open["on"] and pending:
                         prev, r = pending[-1]
-                        pending[-1] = (prev + "\n" + line, r + [x for x in refs if x not in r])
+                        pending[-1] = (prev + ("\n\n" if own else "\n") + line, r + [x for x in refs if x not in r])
                     else:
                         intro = bool(pending) and pending[-1][0].rstrip().endswith(":") and not list_open["on"]
                         if intro:
@@ -1216,8 +1373,11 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
                 b.add("page-break")
 
     def cell_text(tc: Any) -> str:
-        paras = ["".join((t.text or "") if t.tag == _W + "t" else " " for t in p.iter(_W + "t", _W + "tab", _W + "br"))
-                 for p in tc.iter(_W + "p")]
+        paras = []
+        for p in tc.iter(_W + "p"):
+            num = numbers.of(p)
+            text = "".join((t.text or "") if t.tag == _W + "t" else " " for t in p.iter(_W + "t", _W + "tab", _W + "br"))
+            paras.append(f"{num[2]} {text}" if num and num[2] else text)
         return re.sub(r"[ \t]+", " ", " ".join(s.strip() for s in paras if s.strip()))
 
     def table(tbl: Any) -> None:

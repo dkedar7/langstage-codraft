@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**Word import keeps the clause numbers Word shows (#110).** Automatic numbers were dropped or
+restarted: clause 3 became 1 after an ordinary paragraph, `4.1.1` disappeared, and "see clause
+12.6" pointed at nothing. The import now counts as Word does, whether the numbering is set on
+the paragraph or comes from its style, for headings, clauses and table cells. A label Markdown
+has no list for, such as `1.1` or `(a)`, is written as text.
+
+**A typed clause number no longer gets a backslash (#111).** A Word paragraph starting with a
+typed `1.` came out as `\1.` in every export.
+
+**A table row taller than a page continues on the next page (#112).** The rest of the row, and
+every row after it, was missing from the PDF. The row now breaks between its lines and the
+header repeats as usual. A row that fits on a page still moves there whole.
+
 ## 0.12.16 — 2026-12-28
 
 **An exported PDF has bookmarks and accessibility tags (#96).** The headings become the PDF

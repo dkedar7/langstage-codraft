@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.12.18 — 2026-12-31
+
+**Word and PowerPoint exports read Markdown escapes (#114).** An imported contract's
+`[Company Name]` came out as `\[Company Name\]`, `1.` as `1\.`, and a signature line lost its
+underscores and became a row of backslashes. The exports, the redline included, now print the
+character itself, as the editor and the PDF do, and an escaped `*` or `_` no longer turns the
+text around it italic. Code is left as written.
+
+**Word and PowerPoint exports follow the editor in a few more places.** A name like
+`file_name_one` keeps its underscores, `Rate * 2 and *see` keeps its asterisks, and bold italic
+text and code inside bold text come through. Markdown in a text block's headings is formatted
+instead of printed as typed, while a heading block, which is plain text, is left as typed in
+PowerPoint too. A path like `\\server` in an imported table cell keeps both backslashes.
+
+**Small fixes (#99).**
+
+- An imported footnote keeps the period after the last author's initial (`Williams, D. R.`).
+- Badges and logos in a Markdown heading stay out of the document title.
+- TOML front matter (`+++`, as Hugo writes) is read like YAML instead of printed.
+- An agent that sends a table's column names as `columns` or `headers` is told to put them in the
+  first row. They used to be dropped without a word.
+- The Design tab shows the Modern theme's heading weight (750), not 300.
+- The demo co-author understands "Write an introduction".
+- The "no agent" hint names `ANTHROPIC_API_KEY`, and the README says where to get the report
+  designer example.
+
 ## 0.12.17 — 2026-12-30
 
 **Word import keeps the clause numbers Word shows (#110).** Automatic numbers were dropped or

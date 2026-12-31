@@ -172,12 +172,15 @@ def numbers_for(blocks: list[dict]) -> dict[str, int]:
 
 
 def replace_cites(text: str, numbers: dict[str, int]) -> str:
-    """``[@key]`` -> ``[3]`` (``[@a; @b]`` -> ``[1, 2]``); a key with no source prints ``[?]``."""
+    """``[@key]`` -> ``[3]`` (``[@a; @b]`` -> ``[1, 2]``); a key with no source prints ``[?]``.
+    An escaped bracket (``\\[@key]``) is text, not a citation."""
     def one(m: re.Match) -> str:
+        if not m.group(1):
+            return m.group(0)
         keys = [k.strip().lstrip("@") for k in re.split(r"[;,]", m.group(1))]
         return "[" + ", ".join(str(numbers.get(k.lower(), "?")) for k in keys) + "]"
 
-    return CITE.sub(one, text or "")
+    return re.sub(r"\\.|" + CITE.pattern, one, text or "", flags=re.S)
 
 
 def format_ref(r: dict, *, url: bool = True) -> str:
@@ -216,7 +219,10 @@ def parse_citation(text: str) -> dict:
         return {"title": text}
     rest = m.group("rest").strip()
     title, _, tail = rest.partition(". ")
-    out = {"authors": m.group("authors").strip(" .,"), "year": m.group("year"), "title": title.strip(" .") or rest}
+    authors = m.group("authors").strip(" ,").lstrip(".")
+    if not re.search(r"\b(?:[^\W\d_]|al|Jr|Sr)\.$", authors):  # an initial keeps its period
+        authors = authors.rstrip(" .,")
+    out = {"authors": authors, "year": m.group("year"), "title": title.strip(" .") or rest}
     if tail.strip(" ."):
         out["publisher"] = tail.strip(" .")
     return out

@@ -644,7 +644,7 @@ def demo_turn(messages: list) -> dict:
         if "reference" in low or "sources" in low:
             return {"content": "", "tool_calls": [_call("compile_references", {})]}
         if any(low.startswith(w) for w in ("write", "draft", "add")):
-            topic = re.sub(r"^(write|draft|add)\b(.*?\b(about|on)\b)?\s*(a|an|the)?\s*", "", text,
+            topic = re.sub(r"^(write|draft|add)\b(.*?\b(about|on)\b)?\s*(?:(an|a|the)\s+)?", "", text,
                            flags=re.IGNORECASE).strip().rstrip(".") or "this topic"
             body = (f"On {topic}: this matters because it changes what the reader can do next. "
                     "This draft states the claim, gives one piece of evidence, and closes with the implication.")
@@ -744,8 +744,8 @@ def resolve(cfg: Any, *, model: str | None = None) -> tuple[Any, dict]:
     if not spec:
         return None, {"kind": "none", "label": "No agent configured",
                       "missing_tools": sorted(TOOL_NAMES),
-                      "hint": "Pass --agent path.py:graph, --model provider:model, set OPENROUTER_API_KEY "
-                              "or OPENAI_API_KEY, or run with --demo."}
+                      "hint": "Pass --agent path.py:graph, --model provider:model, set OPENROUTER_API_KEY, "
+                              "OPENAI_API_KEY or ANTHROPIC_API_KEY, or run with --demo."}
     notes: list[str] = []
     cap = getattr(cfg, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
     reasoning = getattr(cfg, "reasoning", "auto")

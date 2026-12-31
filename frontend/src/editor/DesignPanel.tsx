@@ -87,7 +87,8 @@ export function DesignPanel() {
             </Field>
             <Field label="Heading weight" k="heading_weight">
               <select className="select" value={theme.heading_weight} onChange={(e) => set({ style: { heading_weight: Number(e.target.value) } })}>
-                {[300, 400, 500, 600, 700, 800].map((w) => <option key={w} value={w}>{w}</option>)}
+                {/* A theme's own weight (750) is listed too, or the browser would show the first option. */}
+                {[...new Set([300, 400, 500, 600, 700, 800, Number(theme.heading_weight) || 700])].sort((a, b) => a - b).map((w) => <option key={w} value={w}>{w}</option>)}
               </select>
             </Field>
             <Field label="Heading case" k="heading_case">

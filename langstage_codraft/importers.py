@@ -356,7 +356,10 @@ def _drop_elements(text: str, names: tuple[str, ...] = ("script", "style")) -> s
 
 
 def _front_matter(text: str) -> tuple[dict[str, str], str]:
-    """Leading YAML front matter as simple ``key: value`` pairs, and the rest of the text."""
+    """Leading front matter, YAML (``---``) or TOML (``+++``), as simple ``key: value`` pairs,
+    and the rest of the text."""
+    if re.match(r"\+\+\+[ \t]*\n", text):
+        return _toml_front_matter(text)
     if not re.match(r"---[ \t]*\n", text):
         return {}, text
     m = re.search(r"\n(?:---|\.\.\.)[ \t]*(?:\n|$)", text[3:])
@@ -376,6 +379,27 @@ def _front_matter(text: str) -> tuple[dict[str, str], str]:
             elif v.startswith("[") and v.endswith("]"):
                 v = ", ".join(p.strip().strip("\"'") for p in v[1:-1].split(",") if p.strip())
             meta[km.group(1).lower()] = v
+    return meta, text[3 + m.end():]
+
+
+def _toml_front_matter(text: str) -> tuple[dict[str, str], str]:
+    import tomllib
+
+    m = re.search(r"\n\+\+\+[ \t]*(?:\n|$)", text[3:])
+    if not m:
+        return {}, text
+    try:
+        data = tomllib.loads(text[3:3 + m.start()])
+    except tomllib.TOMLDecodeError:
+        return {}, text
+    meta: dict[str, str] = {}
+    for k, v in data.items():
+        if isinstance(v, list):
+            v = ", ".join(x for x in v if isinstance(x, str))
+        if hasattr(v, "date"):  # a date and time: the day is what a byline shows
+            v = v.date()
+        if not isinstance(v, dict):
+            meta[k.lower()] = str(v)
     return meta, text[3 + m.end():]
 
 
@@ -699,7 +723,15 @@ def from_markdown(text: str, *, resolve: Resolver | None = None, split: str = "p
             flush()
             refs: list[dict] = []
             raw = re.sub(r"\s*\{[#.][^}]*\}\s*$", "", item[2])
-            text_ = strip_inline(inline(raw, refs))
+            md = inline(raw, refs)
+            text_ = strip_inline(md)
+            # Badges and logos beside the words aren't part of the heading. One that is only
+            # a picture keeps its description.
+            words = strip_inline(re.sub(r"\[\s*\](?:\([^)]*\)|\[[^\]]*\])", "",
+                                        _IMG_RE.sub("", _LINKED_IMG_RE.sub("", md))))
+            if words and words != text_:
+                text_ = words
+                b.note("a picture in a heading was left out")
             if not text_:
                 continue
             first = not b.out.blocks
@@ -728,7 +760,7 @@ def from_markdown(text: str, *, resolve: Resolver | None = None, split: str = "p
                 prose("\n".join(item[1]))
         elif kind == "table":
             flush()
-            rows = [_split_row(ln) for ln in item[1]]
+            rows = [[_cell_md(c) for c in _split_row(ln)] for ln in item[1]]
             width = len(rows[0])
             rows = [(r + [""] * width)[:width] for r in rows]
             # The alignment row (:--, :--:, --:) is kept: a column of figures stays right-aligned.
@@ -835,6 +867,12 @@ def _on(el: Any) -> bool:
 def _md_escape(s: str) -> str:
     s = re.sub(r"([\\`*\[\]<])", r"\\\1", s)
     return re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", s)
+
+
+def _cell_md(s: str) -> str:
+    """A table cell's plain text as a cell stores it (one line of Markdown): a backslash that
+    would escape the character after it is doubled, so ``\\\\server`` keeps both."""
+    return re.sub(r"\\(?=[!-/:-@\[-`{-~])", r"\\\\", s)
 
 
 def _md_line_starts(md: str) -> str:
@@ -1399,7 +1437,7 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
                 span = tcpr.find(_W + "gridSpan") if tcpr is not None else None
                 vmerge = tcpr.find(_W + "vMerge") if tcpr is not None else None
                 cont = vmerge is not None and (vmerge.get(_W + "val") or "continue") == "continue"
-                row.append("" if cont else cell_text(tc))
+                row.append("" if cont else _cell_md(cell_text(tc)))
                 n = int(span.get(_W + "val") or 1) if span is not None and (span.get(_W + "val") or "1").isdigit() else 1
                 row += [""] * (min(n, 63) - 1)
                 for blip in tc.iter(_A + "blip"):

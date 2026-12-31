@@ -106,7 +106,7 @@ def test_the_agent_can_set_the_fields_and_cite_by_key(store, cfg_for):
 def test_import_reads_author_year_footnotes_into_fields_and_cites_by_key():
     imp = from_markdown("Costs fell.[^1] And again.[^1]\n\n[^1]: Rivera, A. (2024). Fleet costs. Example Press. https://example.org/fleet\n")
     assert imp.blocks[0]["content"]["markdown"] == "Costs fell.[@rivera2024] And again.[@rivera2024]"
-    assert imp.blocks[0]["refs"] == [{"authors": "Rivera, A", "year": "2024", "title": "Fleet costs",
+    assert imp.blocks[0]["refs"] == [{"authors": "Rivera, A.", "year": "2024", "title": "Fleet costs",
                                       "publisher": "Example Press", "url": "https://example.org/fleet", "key": "rivera2024"}]
     assert refs.parse_citation("Just a title, 2024 edition") == {"title": "Just a title, 2024 edition"}
     assert refs.parse_citation("(2024). No author here.") == {"title": "(2024). No author here."}

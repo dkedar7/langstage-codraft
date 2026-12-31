@@ -123,3 +123,8 @@ def test_a_word_file_comes_back_as_it_was(store):
 def test_a_markdown_table_keeps_its_backslashes():
     rows = from_markdown("| Path |\n|---|\n| \\\\\\\\server |\n").blocks[0]["content"]["rows"]
     assert "".join(t for t, _ in exporters.md_runs(rows[1][0])) == r"\\server"
+
+
+def test_an_escape_inside_a_links_address_is_kept():
+    assert exporters.md_runs(r"see [a\_b](https://example.org/a\_b\(1) and \*") == [
+        ("see ", {}), ("a_b", {"link": "https://example.org/a_b(1"}), (" and *", {})]

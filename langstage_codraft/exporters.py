@@ -17,6 +17,7 @@ from __future__ import annotations
 import io
 import os
 import re
+from collections import deque
 from typing import Any
 
 from .fonts import family_of
@@ -67,13 +68,13 @@ def md_runs(text: str) -> list[tuple[str, dict]]:
         return "\x00"
 
     masked = _LITERAL.sub(put_aside, text)
-    back = iter(aside)
+    back = deque(aside)
     runs: list[tuple[str, dict]] = []
 
     def emit(part: str, style: dict) -> None:
         cur = ""
         for piece in re.split("(\x00)", part):
-            t, code = next(back) if piece == "\x00" else (piece, False)
+            t, code = back.popleft() if piece == "\x00" else (piece, False)
             if not code:
                 cur += t
                 continue
@@ -98,9 +99,11 @@ def md_runs(text: str) -> list[tuple[str, dict]]:
                 walk(part[5:-6], {**style, "sup" if part[3] == "p" else "sub": True})
             elif part[0] == "[":
                 label, url = part[1:-1].split("](", 1)
-                walk(label, {**style, "link": url.replace("\x00", "")})
+                first = label.count("\x00")  # the label's own come before the address's
+                held = [back[first + i][0] for i in range(url.count("\x00"))]
+                walk(label, {**style, "link": re.sub("\x00", lambda _: held.pop(0), url)})
                 for _ in range(url.count("\x00")):
-                    next(back)
+                    back.popleft()
             else:
                 walk(part[1:-1], {**style, {"^": "sup", "~": "sub"}.get(part[0], "italic"): True})
 

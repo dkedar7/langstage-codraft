@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.18 — 2026-12-31
 
 **Word and PowerPoint exports read Markdown escapes (#114).** An imported contract's
 `[Company Name]` came out as `\[Company Name\]`, `1.` as `1\.`, and a signature line lost its

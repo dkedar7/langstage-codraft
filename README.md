@@ -108,7 +108,7 @@ file with pictures, select its image files along with it). Over HTTP it is
 
 | In the file | In Codraft |
 |---|---|
-| Headings (`#`, `Title`, `Heading 1–6`) | Heading blocks. A leading H1, a front-matter `title:` or Word's Title becomes the document title |
+| Headings (`#`, `Title`, `Heading 1–6`) | Heading blocks. A leading H1, a front-matter title (YAML or TOML) or Word's Title becomes the document title |
 | Paragraphs, lists, block quotes, code | Text blocks, one per paragraph (`--split section` keeps the prose between two headings together) |
 | Tables | Table blocks (cells as plain text) |
 | A picture on its own | An image block. Embedded pictures and local files are stored with the document; a remote picture stays a link |
@@ -252,15 +252,18 @@ AG-UI client.
 
 ## Magazine-quality reports
 
-Codraft lays out more than memos. Give `examples/report_designer.py` (an OpenRouter agent with
-image generation) a few pages of a report you like and a topic, and it builds a report with the
-same look: custom page size, justified three-column type with hyphenation, drop caps, pull
+Codraft lays out more than memos. Give
+[`examples/report_designer.py`](https://github.com/dkedar7/langstage-codraft/blob/main/examples/report_designer.py)
+(an OpenRouter agent with image generation) a few pages of a report you like and a topic, and it
+builds a report with the same look: custom page size, justified three-column type with hyphenation, drop caps, pull
 quotes, page-anchored hero art that bleeds past the margins, framed figures (`FIGURE 1`, title,
 source line), running footers with `{page}` numbers that alternate left and right, and a
 hanging-indent reference list that flows across columns. Diagrams are drawn as SVG
 (`draw_figure`) so labels stay crisp; photos and illustrations come from an image model.
 
 ![Two pages of a magazine-style feature on smart water networks, built by the report designer agent](https://raw.githubusercontent.com/dkedar7/langstage-codraft/main/docs/assets/report-example.png)
+
+The example isn't in the pip package: clone the repository, or download the file, first.
 
 ```bash
 export OPENROUTER_API_KEY=...

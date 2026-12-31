@@ -317,6 +317,17 @@ def _check_fields(block_type: str, content: dict | None) -> dict | None:
     return out
 
 
+def _check_column_names(block_type: str | None, content: Any) -> None:
+    """Refuse a suggested table whose column names are in a field of their own: they would be
+    dropped and the first data row printed as the header. Only suggestions are checked, so a
+    document that already holds such a field can still be edited and duplicated."""
+    if block_type == "table" and isinstance(content, dict):
+        for k in ("columns", "headers"):
+            if content.get(k):
+                raise Invalid(f"a table block has no content.{k}: put the column names in the first row of "
+                              "content.rows")
+
+
 def _check_row(out: dict) -> None:
     """A row's cells (2 to 4, each Markdown), relative widths and gap. A cell given as plain
     text is stored as ``{"markdown": text}``."""
@@ -2115,6 +2126,7 @@ class Store:
                      else self.get_block(block_id)["type"] if block_id else None)
                 if t in BLOCK_TYPES:
                     payload = {**payload, "content": _check_fields(t, payload["content"])}
+                _check_column_names(t, payload["content"])
             if kind in ("edit", "delete"):
                 # The version the agent saw, so a later author edit marks this outdated (gh #37).
                 payload = {**payload, "base_version": self.get_block(block_id)["head"]}
@@ -2345,6 +2357,7 @@ class Store:
             t = p.get("type", "text")
             if content is not None:
                 _check_content(content)
+                _check_column_names(t, content)
                 merged = _merge(p.get("content") or {}, _check_fields(t, content) or {})
                 for k in ("rows", "spec"):
                     if k in content:

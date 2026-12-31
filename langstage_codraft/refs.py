@@ -219,7 +219,10 @@ def parse_citation(text: str) -> dict:
         return {"title": text}
     rest = m.group("rest").strip()
     title, _, tail = rest.partition(". ")
-    out = {"authors": m.group("authors").strip(" .,"), "year": m.group("year"), "title": title.strip(" .") or rest}
+    authors = m.group("authors").strip(" ,").lstrip(".")
+    if not re.search(r"\b(?:[^\W\d_]|al|Jr|Sr)\.$", authors):  # an initial keeps its period
+        authors = authors.rstrip(" .,")
+    out = {"authors": authors, "year": m.group("year"), "title": title.strip(" .") or rest}
     if tail.strip(" ."):
         out["publisher"] = tail.strip(" .")
     return out

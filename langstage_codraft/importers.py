@@ -356,7 +356,10 @@ def _drop_elements(text: str, names: tuple[str, ...] = ("script", "style")) -> s
 
 
 def _front_matter(text: str) -> tuple[dict[str, str], str]:
-    """Leading YAML front matter as simple ``key: value`` pairs, and the rest of the text."""
+    """Leading front matter, YAML (``---``) or TOML (``+++``), as simple ``key: value`` pairs,
+    and the rest of the text."""
+    if re.match(r"\+\+\+[ \t]*\n", text):
+        return _toml_front_matter(text)
     if not re.match(r"---[ \t]*\n", text):
         return {}, text
     m = re.search(r"\n(?:---|\.\.\.)[ \t]*(?:\n|$)", text[3:])
@@ -376,6 +379,27 @@ def _front_matter(text: str) -> tuple[dict[str, str], str]:
             elif v.startswith("[") and v.endswith("]"):
                 v = ", ".join(p.strip().strip("\"'") for p in v[1:-1].split(",") if p.strip())
             meta[km.group(1).lower()] = v
+    return meta, text[3 + m.end():]
+
+
+def _toml_front_matter(text: str) -> tuple[dict[str, str], str]:
+    import tomllib
+
+    m = re.search(r"\n\+\+\+[ \t]*(?:\n|$)", text[3:])
+    if not m:
+        return {}, text
+    try:
+        data = tomllib.loads(text[3:3 + m.start()])
+    except tomllib.TOMLDecodeError:
+        return {}, text
+    meta: dict[str, str] = {}
+    for k, v in data.items():
+        if isinstance(v, list):
+            v = ", ".join(x for x in v if isinstance(x, str))
+        if hasattr(v, "date"):  # a date and time: the day is what a byline shows
+            v = v.date()
+        if not isinstance(v, dict):
+            meta[k.lower()] = str(v)
     return meta, text[3 + m.end():]
 
 
@@ -699,7 +723,15 @@ def from_markdown(text: str, *, resolve: Resolver | None = None, split: str = "p
             flush()
             refs: list[dict] = []
             raw = re.sub(r"\s*\{[#.][^}]*\}\s*$", "", item[2])
-            text_ = strip_inline(inline(raw, refs))
+            md = inline(raw, refs)
+            text_ = strip_inline(md)
+            # Badges and logos beside the words aren't part of the heading. One that is only
+            # a picture keeps its description.
+            words = strip_inline(re.sub(r"\[\s*\](?:\([^)]*\)|\[[^\]]*\])", "",
+                                        _IMG_RE.sub("", _LINKED_IMG_RE.sub("", md))))
+            if words and words != text_:
+                text_ = words
+                b.note("a picture in a heading was left out")
             if not text_:
                 continue
             first = not b.out.blocks

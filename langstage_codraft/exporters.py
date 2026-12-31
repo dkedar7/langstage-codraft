@@ -100,8 +100,8 @@ def md_runs(text: str) -> list[tuple[str, dict]]:
             elif part[0] == "[":
                 label, url = part[1:-1].split("](", 1)
                 first = label.count("\x00")  # the label's own come before the address's
-                held = [back[first + i][0] for i in range(url.count("\x00"))]
-                walk(label, {**style, "link": re.sub("\x00", lambda _: held.pop(0), url)})
+                held = iter([back[first + i][0] for i in range(url.count("\x00"))])
+                walk(label, {**style, "link": re.sub("\x00", lambda _, held=held: next(held), url)})
                 for _ in range(url.count("\x00")):
                     back.popleft()
             else:

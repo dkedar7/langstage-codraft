@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Word and PowerPoint exports read Markdown escapes (#114).** An imported contract's
+`[Company Name]` came out as `\[Company Name\]`, `1.` as `1\.`, and a signature line lost its
+underscores and became a row of backslashes. The exports, the redline included, now print the
+character itself, as the editor and the PDF do, and an escaped `*` or `_` no longer turns the
+text around it italic. Code is left as written.
+
+**Word and PowerPoint exports follow the editor in a few more places.** A name like
+`file_name_one` keeps its underscores, `Rate * 2 and *see` keeps its asterisks, and bold italic
+text and code inside bold text come through. Markdown in a text block's headings is formatted
+instead of printed as typed, while a heading block, which is plain text, is left as typed in
+PowerPoint too. A path like `\\server` in an imported table cell keeps both backslashes.
+
 ## 0.12.17 — 2026-12-30
 
 **Word import keeps the clause numbers Word shows (#110).** Automatic numbers were dropped or

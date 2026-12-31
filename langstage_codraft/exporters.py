@@ -34,8 +34,13 @@ EMU_PER_PX = 9525  # 914400 EMU/inch at 96 px/inch
 
 
 # ------------------------------------------------------------------ inline markdown
+# What styles can't open in: a code span (a run of backticks up to the next run of the same
+# length) and a backslash escape. A backslash before a line end is a hard line break.
+_LITERAL = re.compile(r"(`++)(.+?)(?<!`)\1(?!`)|`+|\\([!-/:-@\[-`{-~\n])|\x00", re.S)
+# ``_`` inside a word and a marker next to a space are plain text, as in the editor.
 _INLINE = re.compile(
-    r"(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|`[^`]+`|\[[^\]]+\]\([^)]+\)|~~[^~]+~~"
+    r"(\*\*\*(?=\S)[^*]+(?<=\S)\*\*\*|\*\*(?=\S)[^*]+(?<=\S)\*\*|(?<!\w)__(?=\S)[^_]+(?<=\S)__(?!\w)"
+    r"|\*(?=\S)[^*]+(?<=\S)\*|(?<!\w)_(?=\S)[^_]+(?<=\S)_(?!\w)|\[[^\]]+\]\([^)]+\)|~~[^~]+~~"
     # Superscript and subscript, as the editor reads them: x^2^, H~2~O (attached to the text
     # before them, no spaces inside) and the <sup> / <sub> tags.
     r"|(?<=\S)\^[^\s^\[\]]{1,40}\^|(?<=[^\s~])~[^\s~]{1,40}~(?!~)|<su[pb]>[^<]*</su[pb]>)")
@@ -43,30 +48,63 @@ _INLINE = re.compile(
 
 def md_runs(text: str) -> list[tuple[str, dict]]:
     """Split one line of Markdown into (text, style) runs: bold, italic, code, link, strike,
-    superscript and subscript."""
-    runs: list[tuple[str, dict]] = []
-    for part in _INLINE.split(text):
-        if not part:
-            continue
-        if part.startswith(("**", "__")) and len(part) > 4:
-            runs.append((part[2:-2], {"bold": True}))
-        elif part.startswith("~~"):
-            runs.append((part[2:-2], {"strike": True}))
-        elif part.startswith(("<sup>", "<sub>")):
-            runs.append((part[5:-6], {"sup" if part[3] == "p" else "sub": True}))
-        elif part[0] == "^" and part[-1] == "^" and len(part) > 2:
-            runs.append((part[1:-1], {"sup": True}))
-        elif part[0] == "~" and part[-1] == "~" and len(part) > 2:
-            runs.append((part[1:-1], {"sub": True}))
-        elif part.startswith("`"):
-            runs.append((part[1:-1], {"code": True}))
-        elif part.startswith("["):
-            m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", part)
-            runs.append((m.group(1), {"link": m.group(2)}) if m else (part, {}))
-        elif part[0] in "*_" and part[-1] == part[0] and len(part) > 2:
-            runs.append((part[1:-1], {"italic": True}))
+    superscript and subscript. A backslash escape is the character itself and never opens or
+    closes a style; a code span is kept as written (gh #114)."""
+    # Code spans and escapes are set aside first, each leaving one NUL in the text, so the
+    # style patterns can't see into them. They are put back in order.
+    aside: list[tuple[str, bool]] = []
+
+    def put_aside(m: re.Match) -> str:
+        if m.group(1):
+            code = m.group(2).replace("\n", " ")
+            if code[0] == code[-1] == " " and code.strip():
+                code = code[1:-1]
+            aside.append((code, True))
+        elif m.group(3):
+            aside.append((" " if m.group(3) == "\n" else m.group(3), False))
         else:
-            runs.append((part, {}))
+            aside.append((m.group(0), False))
+        return "\x00"
+
+    masked = _LITERAL.sub(put_aside, text)
+    back = iter(aside)
+    runs: list[tuple[str, dict]] = []
+
+    def emit(part: str, style: dict) -> None:
+        cur = ""
+        for piece in re.split("(\x00)", part):
+            t, code = next(back) if piece == "\x00" else (piece, False)
+            if not code:
+                cur += t
+                continue
+            if cur:
+                runs.append((cur, style))
+            runs.append((t, {**style, "code": True}))
+            cur = ""
+        if cur:
+            runs.append((cur, style))
+
+    def walk(md: str, style: dict) -> None:
+        for i, part in enumerate(_INLINE.split(md)):
+            if i % 2 == 0:
+                emit(part, style)
+            elif part.startswith("***"):
+                walk(part[3:-3], {**style, "bold": True, "italic": True})
+            elif part.startswith(("**", "__")):
+                walk(part[2:-2], {**style, "bold": True})
+            elif part.startswith("~~"):
+                walk(part[2:-2], {**style, "strike": True})
+            elif part.startswith("<"):
+                walk(part[5:-6], {**style, "sup" if part[3] == "p" else "sub": True})
+            elif part[0] == "[":
+                label, url = part[1:-1].split("](", 1)
+                walk(label, {**style, "link": url.replace("\x00", "")})
+                for _ in range(url.count("\x00")):
+                    next(back)
+            else:
+                walk(part[1:-1], {**style, {"^": "sup", "~": "sub"}.get(part[0], "italic"): True})
+
+    walk(masked, {})
     return runs
 
 
@@ -76,8 +114,14 @@ _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$")
 def _table_cells(line: str) -> list[str]:
     s = line.strip()
     s = s[1:] if s.startswith("|") else s
-    s = s[:-1] if s.endswith("|") and not s.endswith("\\|") else s
-    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", s)]
+    cells, start = [], 0
+    for m in re.finditer(r"\\.|\|", s):  # an escaped backslash doesn't escape the bar after it
+        if m.group() == "|":
+            cells.append(s[start:m.start()])
+            start = m.end()
+    if s[start:] or not cells:
+        cells.append(s[start:])
+    return [c.strip().replace("\\|", "|") for c in cells]
 
 
 def md_table(text: str) -> tuple[list[list[str]], list[str | None]]:
@@ -103,7 +147,12 @@ def md_blocks(md: str) -> list[tuple[str, str]]:
 
     def flush():
         if para:
-            out.append(("p", " ".join(s.strip() for s in para)))
+            text = ""
+            for s in para:
+                # A backslash at the end of a line is a hard break: md_runs reads it.
+                hard = (len(text) - len(text.rstrip("\\"))) % 2
+                text += ("\n" if hard else " " if text else "") + s
+            out.append(("p", text))
             para.clear()
 
     lines = (md or "").splitlines()
@@ -424,9 +473,7 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
     def add_md_block(kind: str, text: str, style_quote=False):
         if kind == "table":
             add_table(*md_table(text))
-        elif kind.startswith("h"):
-            d.add_heading(text, level=min(3, int(kind[1]) + 1))
-        elif kind in ("ul", "ol") or kind == "quote" or style_quote:
+        elif kind in ("h1", "h2", "h3", "ul", "ol") or kind == "quote" or style_quote:
             add_runs(md_paragraph(kind, style_quote), text)
         elif kind == "code":
             p = d.add_paragraph()
@@ -485,7 +532,10 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
             for line in lines:
                 par = cell.paragraphs[0] if first else cell.add_paragraph()
                 first = False
-                add_runs(par, ("• " if kind == "ul" else "") + line, {"bold": True} if kind.startswith("h") else None)
+                if kind == "code":
+                    style_run(par.add_run(line), {"code": True})
+                else:
+                    add_runs(par, ("• " if kind == "ul" else "") + line, {"bold": True} if kind.startswith("h") else None)
                 if dark is not None:
                     ink(par, dark)
 
@@ -665,9 +715,6 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
             put(toks, op)
         return marks
 
-    def md_runs_of(kind: str, text: str) -> list:
-        return [(text, {})] if kind.startswith("h") else md_runs(text)
-
     def edit_markdown(old_md: str, new_md: str, quote: bool, who: tuple[str, str]):
         """A text or callout block's Markdown, changed: paragraphs that stayed are plain,
         paragraphs of the same kind are diffed word by word, the rest inserted or deleted."""
@@ -691,7 +738,7 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
                 n = news[k] if k < len(news) else None
                 if o and n and o[0] == n[0] and o[0] in _DIFF_KINDS:
                     par = md_paragraph(n[0], quote)
-                    for r, op in diff_par(par, md_runs_of(*o), md_runs_of(*n)):
+                    for r, op in diff_par(par, md_runs(o[1]), md_runs(n[1])):
                         revs.run(r, op, *who)
                     continue
                 if o:
@@ -977,7 +1024,8 @@ def to_pptx(store: Store, doc_id: str, structure: dict) -> bytes:
                     para = tf.paragraphs[0] if first else tf.add_paragraph()
                     first = False
                     prefix = "• " if kind == "ul" else ""
-                    for t, st in md_runs(prefix + text):
+                    # A heading block is plain text and a listing is code: neither is Markdown.
+                    for t, st in [(text, {})] if kind in ("h", "code") else md_runs(prefix + text):
                         r = para.add_run()
                         r.text = t
                         r.font.size = Pt(size)

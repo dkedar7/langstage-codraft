@@ -728,7 +728,7 @@ def from_markdown(text: str, *, resolve: Resolver | None = None, split: str = "p
                 prose("\n".join(item[1]))
         elif kind == "table":
             flush()
-            rows = [_split_row(ln) for ln in item[1]]
+            rows = [[_cell_md(c) for c in _split_row(ln)] for ln in item[1]]
             width = len(rows[0])
             rows = [(r + [""] * width)[:width] for r in rows]
             # The alignment row (:--, :--:, --:) is kept: a column of figures stays right-aligned.
@@ -835,6 +835,12 @@ def _on(el: Any) -> bool:
 def _md_escape(s: str) -> str:
     s = re.sub(r"([\\`*\[\]<])", r"\\\1", s)
     return re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", s)
+
+
+def _cell_md(s: str) -> str:
+    """A table cell's plain text as a cell stores it (one line of Markdown): a backslash that
+    would escape the character after it is doubled, so ``\\\\server`` keeps both."""
+    return re.sub(r"\\(?=[!-/:-@\[-`{-~])", r"\\\\", s)
 
 
 def _md_line_starts(md: str) -> str:
@@ -1399,7 +1405,7 @@ def from_docx(data: bytes, *, split: str = "paragraph") -> Imported:
                 span = tcpr.find(_W + "gridSpan") if tcpr is not None else None
                 vmerge = tcpr.find(_W + "vMerge") if tcpr is not None else None
                 cont = vmerge is not None and (vmerge.get(_W + "val") or "continue") == "continue"
-                row.append("" if cont else cell_text(tc))
+                row.append("" if cont else _cell_md(cell_text(tc)))
                 n = int(span.get(_W + "val") or 1) if span is not None and (span.get(_W + "val") or "1").isdigit() else 1
                 row += [""] * (min(n, 63) - 1)
                 for blip in tc.iter(_A + "blip"):

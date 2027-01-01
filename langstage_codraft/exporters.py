@@ -140,10 +140,56 @@ def md_table(text: str) -> tuple[list[list[str]], list[str | None]]:
     return rows, align
 
 
+class ListItem(str):
+    """A list item's text, and its place: how deep it is, its number, and whether it is the
+    first item of its list. Two items with the same text are equal, wherever they are."""
+
+    level: int
+    number: int
+    first: bool
+
+
+class _Lists:
+    """Which list each item of a Markdown text belongs to (gh #116)."""
+
+    def __init__(self) -> None:
+        self.open: list[dict[str, Any]] = []  # the lists around this line, outermost first
+
+    def item(self, line: str, marker: str, text: str) -> ListItem:
+        line = line.expandtabs(4)
+        indent = len(line) - len(line.lstrip())
+        while len(self.open) > 1 and indent < self.open[-1]["indent"]:
+            self.open.pop()
+        sort = marker[-1]  # a bullet's own character, or the . or ) after a number
+        here = self.open[-1] if self.open else None
+        nested = here is not None and indent >= here["content"]
+        same = here is not None and not nested and here["sort"] == sort
+        if here is not None and not nested and not same:
+            self.open.pop()
+        if not same:
+            number = int(marker[:-1]) if marker[:-1] else 0
+            self.open.append({"sort": sort, "next": number})
+        here = self.open[-1]
+        here.update(indent=indent, content=indent + len(marker) + 1)
+        item = ListItem(text)
+        item.level, item.number, item.first = len(self.open) - 1, here["next"], not same
+        here["next"] += 1
+        return item
+
+    def other(self, line: str) -> None:
+        """A line that isn't an item ends every list it isn't indented into."""
+        line = line.expandtabs(4)
+        indent = len(line) - len(line.lstrip())
+        while self.open and indent < self.open[-1]["content"]:
+            self.open.pop()
+
+
 def md_blocks(md: str) -> list[tuple[str, str]]:
     """Coarse Markdown block parse -> [(kind, text)], kind in p, h1-h3, ul, ol, quote, code,
-    hr, table (its lines, for :func:`md_table`)."""
+    hr, table (its lines, for :func:`md_table`). The text of a ul or ol is a :class:`ListItem`."""
     out: list[tuple[str, str]] = []
+    lists = _Lists()
+    blank = True  # whether the line before was blank
     para: list[str] = []
     code: list[str] | None = None
     table: list[str] | None = None
@@ -170,6 +216,7 @@ def md_blocks(md: str) -> list[tuple[str, str]]:
                 and _TABLE_RULE.match(lines[i + 1])
                 and len(_table_cells(line)) == len(_table_cells(lines[i + 1]))):
             flush()
+            lists.other(line)
             table = [line]
             continue
         if code is not None:
@@ -180,6 +227,11 @@ def md_blocks(md: str) -> list[tuple[str, str]]:
                 code.append(line)
             continue
         s = line.strip()
+        bullet, number = re.match(r"^[-*+] ", s), re.match(r"^\d{1,9}[.)] ", s)
+        # Text right under an item, with no blank line between, is still part of it.
+        if s and not bullet and not number and (blank or re.match(r"#{1,6} |```|>|[-*_]{3,}$", s)):
+            lists.other(line)
+        blank = not s
         if s.startswith("```"):
             flush()
             code = []
@@ -189,12 +241,12 @@ def md_blocks(md: str) -> list[tuple[str, str]]:
             flush()
             level = min(3, len(s) - len(s.lstrip("#")))
             out.append((f"h{level}", s.lstrip("#").strip()))
-        elif re.match(r"^[-*+] ", s):
+        elif bullet:
             flush()
-            out.append(("ul", s[2:].strip()))
-        elif re.match(r"^\d+[.)] ", s):
+            out.append(("ul", lists.item(line, s[0], s[2:].strip())))
+        elif number:
             flush()
-            out.append(("ol", re.sub(r"^\d+[.)] ", "", s)))
+            out.append(("ol", lists.item(line, number.group().strip(), s[number.end():])))
         elif s.startswith(">"):
             flush()
             out.append(("quote", s.lstrip("> ").strip()))
@@ -209,6 +261,80 @@ def md_blocks(md: str) -> list[tuple[str, str]]:
     if code is not None:
         out.append(("code", "\n".join(code)))
     return out
+
+
+def _typed_marker(kind: str, text: str) -> str:
+    """An item's bullet or number as text, where the format has no lists of its own."""
+    if kind not in ("ul", "ol"):
+        return ""
+    level, number = getattr(text, "level", 0), getattr(text, "number", 1)
+    return "\u2003" * level + ("• " if kind == "ul" else f"{number}. ")
+
+
+class _WordLists:
+    """Word's numbering for the document's lists (gh #116).
+
+    Every item used to have only the ``List Number`` style, which is one list: a second list
+    carried on from the first, and steps inside a step became steps. Each list now has its
+    own ``w:num``, started at its first number, on one multi-level definition."""
+
+    def __init__(self, d: Any) -> None:
+        self.d = d
+        self.definitions: dict[str, str] = {}
+        # Level -> w:num of the list open there, in the text as it was and as it is now: a
+        # redline draws both, and a deleted item must not count in the list that stays.
+        self.was: dict[int, str] = {}
+        self.now: dict[int, str] = {}
+
+    def new_text(self) -> None:
+        self.was, self.now = {}, {}
+
+    def place(self, p: Any, kind: str, text: str, op: str | None) -> None:
+        level = min(getattr(text, "level", 0), 8)
+        if kind == "ul" and level == 0:
+            return  # the style's own bullet
+        sides = [self.was] if op == "del" else [self.now] if op == "ins" else [self.now, self.was]
+        num = sides[0].get(level)
+        if num is None and op == "del":
+            num = self.now.get(level)
+        if num is None or getattr(text, "first", True):
+            num = self._num(kind, level, getattr(text, "number", 1) if kind == "ol" else None)
+        for side in sides:
+            side[level] = num
+        self.join(p, num, level)
+
+    def numbered(self, start: int) -> str:
+        """A new top-level numbered list."""
+        return self._num("ol", 0, start)
+
+    def join(self, p: Any, num: str, level: int = 0) -> None:
+        pr = p._p.get_or_add_pPr().get_or_add_numPr()
+        pr.get_or_add_ilvl().set(qn("w:val"), str(level))
+        pr.get_or_add_numId().set(qn("w:val"), num)
+
+    def _num(self, kind: str, level: int, start: int | None) -> str:
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
+
+        root = self.d.part.numbering_part.element
+        if kind not in self.definitions:
+            ids = [int(a.get(qn("w:abstractNumId"))) for a in root.iter(qn("w:abstractNum"))]
+            new = str(max(ids, default=-1) + 1)
+            fmt = "decimal" if kind == "ol" else "bullet"
+            levels = "".join(
+                f'<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/>'
+                f'<w:lvlText w:val="{f"%{i + 1}." if kind == "ol" else "•◦▪"[i % 3]}"/><w:lvlJc w:val="left"/>'
+                f'<w:pPr><w:ind w:left="{360 * (i + 1)}" w:hanging="360"/></w:pPr></w:lvl>'
+                for i in range(9))
+            # Every w:abstractNum comes before the first w:num.
+            root.insert(len(ids), parse_xml(
+                f'<w:abstractNum {nsdecls("w")} w:abstractNumId="{new}">'
+                f'<w:multiLevelType w:val="multilevel"/>{levels}</w:abstractNum>'))
+            self.definitions[kind] = new
+        num = root.add_num(int(self.definitions[kind]))
+        if start is not None:
+            num.add_lvlOverride(ilvl=level).add_startOverride(start)
+        return str(num.numId)
 
 
 def plain(md: str) -> str:
@@ -457,27 +583,31 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
             tr_pr = tbl.rows[0]._tr.get_or_add_trPr()
             tr_pr.append(tr_pr.makeelement(qn("w:tblHeader"), {qn("w:val"): "true"}))
 
+    lists = _WordLists(d)
+
     def add_markdown(md: str, style_quote=False):
+        lists.new_text()
         for kind, text in md_blocks(cited(md)):
             add_md_block(kind, text, style_quote)
 
-    def md_paragraph(kind: str, style_quote: bool):
-        """An empty paragraph styled for one of the ``_DIFF_KINDS``."""
+    def md_paragraph(kind: str, style_quote: bool, text: str = "", op: str | None = None):
+        """An empty paragraph styled for one of the ``_DIFF_KINDS``; ``text`` and ``op`` (the
+        tracked change it is part of) say which list an item is in."""
         if kind.startswith("h"):
             return d.add_heading("", level=min(3, int(kind[1]) + 1))
-        if kind == "ul":
-            return d.add_paragraph(style="List Bullet")
-        if kind == "ol":
-            return d.add_paragraph(style="List Number")
+        if kind in ("ul", "ol"):
+            p = d.add_paragraph(style="List Bullet" if kind == "ul" else "List Number")
+            lists.place(p, kind, text, op)
+            return p
         if kind == "quote" or style_quote:
             return d.add_paragraph(style="Quote")
         return d.add_paragraph()
 
-    def add_md_block(kind: str, text: str, style_quote=False):
+    def add_md_block(kind: str, text: str, style_quote=False, op: str | None = None):
         if kind == "table":
             add_table(*md_table(text))
         elif kind in ("h1", "h2", "h3", "ul", "ol") or kind == "quote" or style_quote:
-            add_runs(md_paragraph(kind, style_quote), text)
+            add_runs(md_paragraph(kind, style_quote, text, op), text)
         elif kind == "code":
             p = d.add_paragraph()
             r = p.add_run(text)
@@ -528,7 +658,7 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
             ink(par, fill[1])
 
     def cell_markdown(cell, md: str, dark: bool | None = None):
-        """Markdown into a table cell (a row block's cell): paragraphs, bold headings, bullets."""
+        """Markdown into a table cell (a row block's cell): paragraphs, bold headings, lists."""
         first = True
         for kind, text in md_blocks(cited(md)):
             lines = ["  |  ".join(r) for r in md_table(text)[0]] if kind == "table" else [text]
@@ -538,7 +668,7 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
                 if kind == "code":
                     style_run(par.add_run(line), {"code": True})
                 else:
-                    add_runs(par, ("• " if kind == "ul" else "") + line, {"bold": True} if kind.startswith("h") else None)
+                    add_runs(par, _typed_marker(kind, line) + line, {"bold": True} if kind.startswith("h") else None)
                 if dark is not None:
                     ink(par, dark)
 
@@ -656,9 +786,11 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
             d.add_paragraph("―" * 20)
         elif t == "references":
             d.add_heading(c.get("title", "References"), level=2)
+            number = lists.numbered(1)
             for r in references:
                 # Authors (Year). Title. Publisher. URL. The private note is not printed.
                 p = d.add_paragraph(style="List Number")
+                lists.join(p, number)
                 p.add_run(format_ref(r))
         elif t == "page-break":
             d.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
@@ -722,10 +854,11 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
         """A text or callout block's Markdown, changed: paragraphs that stayed are plain,
         paragraphs of the same kind are diffed word by word, the rest inserted or deleted."""
         a, b = md_blocks(cited(old_md)), md_blocks(cited(new_md))
+        lists.new_text()
 
         def one(kind, text, op):
             before = list(d.element.body)
-            add_md_block(kind, text, quote)
+            add_md_block(kind, text, quote, op)
             if op:
                 revs.elements(added_since(before), op, *who)
 
@@ -740,7 +873,7 @@ def to_docx(store: Store, doc_id: str, pictures: dict[str, bytes], references: l
                 o = olds[k] if k < len(olds) else None
                 n = news[k] if k < len(news) else None
                 if o and n and o[0] == n[0] and o[0] in _DIFF_KINDS:
-                    par = md_paragraph(n[0], quote)
+                    par = md_paragraph(n[0], quote, n[1])
                     for r, op in diff_par(par, md_runs(o[1]), md_runs(n[1])):
                         revs.run(r, op, *who)
                     continue
@@ -1026,7 +1159,7 @@ def to_pptx(store: Store, doc_id: str, structure: dict) -> bytes:
                 for kind, text, size in items:
                     para = tf.paragraphs[0] if first else tf.add_paragraph()
                     first = False
-                    prefix = "• " if kind == "ul" else ""
+                    prefix = _typed_marker(kind, text)
                     # A heading block is plain text and a listing is code: neither is Markdown.
                     for t, st in [(text, {})] if kind in ("h", "code") else md_runs(prefix + text):
                         r = para.add_run()

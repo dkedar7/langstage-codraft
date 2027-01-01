@@ -74,7 +74,7 @@ def test_powerpoint_every_kind_of_block(store):
     data = exporters.to_pptx(store, d["id"], {"page_px": (816, 1056), "pages": [{"items": items}]})
     slide = Presentation(io.BytesIO(data)).slides[0]
     text = [p.text for s in slide.shapes for p in s.text_frame.paragraphs]
-    assert text == [*PRINTED[:2], "• " + PRINTED[2], *PRINTED[3:], "Name [x]  |  a | b", "a\\_b  |  c\\",
+    assert text == [*PRINTED[:2], "• " + PRINTED[2], "1. " + PRINTED[3], *PRINTED[4:], "Name [x]  |  a | b", "a\\_b  |  c\\",
                     r"raw \[x\]", r"Path C:\_x *y*"]
 
 

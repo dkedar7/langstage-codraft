@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Word export numbers each list on its own (#116).** All the numbered items in a document were
+one list: a second list started at 3, steps inside a step became steps, and the source cited as
+`[1]` could be number 9. Each list, and the reference list, now starts at its own number, nested
+lists keep their levels, and a redline counts the same way. Importing the Word file again gives
+the same lists.
+
+**PowerPoint export prints list numbers (#116).** Numbered items had none. So did numbered items
+in a row block's cells in Word.
+
 ## 0.12.18 — 2026-12-31
 
 **Word and PowerPoint exports read Markdown escapes (#114).** An imported contract's

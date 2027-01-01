@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.19 — 2027-01-01
 
 **Word export numbers each list on its own (#116).** All the numbered items in a document were
 one list: a second list started at 3, steps inside a step became steps, and the source cited as
